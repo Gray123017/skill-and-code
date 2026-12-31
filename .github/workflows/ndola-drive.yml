@@ -1,0 +1,120 @@
+name: Ndola Drive
+
+# Every change to the game is built and install-tested on Windows, Fedora and Kali.
+# A tag such as ndola-v1.0.0 also publishes the installers as a release.
+on:
+  push:
+    branches: [main]
+    tags: ['ndola-v*']
+    paths: ['ndola/**', '.github/workflows/ndola-drive.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  engine:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blood 0.0.29
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/v0.0.29/tools/install/install.sh -o install.sh
+          sh install.sh --version 0.0.29
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Check, test and build the simulation
+        working-directory: ndola
+        run: |
+          blood check
+          blood lint
+          blood test
+          blood build ndola.root --emit cdylib --target wasm32-unknown-unknown -o web/sim.wasm
+          node tools/soak.mjs
+      - uses: actions/upload-artifact@v4
+        with: { name: web, path: ndola/web }
+
+  package:
+    needs: engine
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-24.04, script: linux, name: linux }
+          - { os: windows-2022, script: windows, name: windows }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: web, path: ndola/web }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - if: matrix.script == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y rpm
+      - working-directory: ndola/desktop
+        run: npm ci --no-audit --no-fund && npm run ${{ matrix.script }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            ndola/desktop/dist/*.deb
+            ndola/desktop/dist/*.rpm
+            ndola/desktop/dist/*-setup.exe
+          if-no-files-found: error
+
+  test-linux:
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: 'fedora:latest', install: 'dnf install -y ./*.rpm xorg-x11-server-Xvfb xauth util-linux dbus-daemon' }
+          - { image: 'kalilinux/kali-rolling', install: 'apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y ./*.deb xvfb xauth dbus' }
+    runs-on: ubuntu-24.04
+    container:
+      image: ${{ matrix.image }}
+      options: --cap-add SYS_ADMIN --security-opt seccomp=unconfined --security-opt apparmor=unconfined --shm-size 1g
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: linux }
+      - name: Install the package
+        run: ${{ matrix.install }}
+      - name: Play the installed game
+        run: |
+          useradd -m player
+          su player -c 'cd ~ && timeout 180 xvfb-run -a ndola-drive --smoke-test'
+
+  test-windows:
+    needs: package
+    runs-on: windows-2022
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: windows }
+      - name: Install, play and uninstall
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem *-setup.exe
+          Start-Process $setup.FullName -ArgumentList '/S' -Wait
+          $dir = "$env:LOCALAPPDATA\Programs\ndola-drive"
+          if (-not (Test-Path $dir)) { Get-ChildItem "$env:LOCALAPPDATA\Programs"; throw 'not installed' }
+          $game = Start-Process "$dir\Ndola Drive.exe" -ArgumentList '--smoke-test' -PassThru -RedirectStandardOutput out.txt -RedirectStandardError err.txt
+          $null = $game.Handle
+          if (-not $game.WaitForExit(180000)) { $game.Kill(); Get-Content out.txt, err.txt; throw 'the game did not finish its test' }
+          Get-Content out.txt
+          if ($game.ExitCode -ne 0) { Get-Content err.txt; throw "exit code $($game.ExitCode)" }
+          Start-Process "$dir\Uninstall Ndola Drive.exe" -ArgumentList '/S' -Wait
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/ndola-v')
+    needs: [test-linux, test-windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: files, pattern: '*' }
+      - name: Publish
+        env: { GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}' }
+        run: |
+          mkdir out && cp files/linux/*.deb files/linux/*.rpm files/windows/*.exe out/
+          (cd out && sha256sum * > SHA256SUMS.txt)
+          printf '%s\n' '- Windows 10 or 11, 64-bit: the `-setup.exe` file' '- Fedora, 64-bit: the `.rpm` file' '- Kali, Debian or Ubuntu, 64-bit: the `.deb` file' '' 'Each file was installed and played by an automatic test on Windows, Fedora and Kali.' 'The Windows installer is not signed, so SmartScreen warns about it: choose More info, then Run anyway.' '' 'Map data © OpenStreetMap contributors, ODbL.' > notes.md
+          gh release create "$GITHUB_REF_NAME" out/* --title "Ndola Drive ${GITHUB_REF_NAME#ndola-v}" --notes-file notes.md

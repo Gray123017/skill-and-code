@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ndola Drive</title>
+<meta name="claude:search" content="Ndola Drive is a 3D open-world driving game set on the real streets of Ndola, Zambia. Players walk, take cars, carry passengers for kwacha, listen to the radio and get away from the police in a sunlit city with day and night. An open-world city game in the style of classic crime driving games.">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f5c36'/%3E%3Cpath d='M7 25 14 7h4l7 18h-4L16 11l-5 14z' fill='%23f39a3d'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports":{"three":"./vendor/three.module.min.js"}}</script>
+</head>
+<body>
+<canvas id="view" tabindex="-1" aria-label="Game view"></canvas>
+
+<section id="title">
+  <h1>Ndola Drive</h1>
+  <p>Real streets, 3,491 buildings, one city to drive.</p>
+  <button id="play" disabled>Play</button>
+  <div id="load"><div id="track"><div id="bar"></div></div><span id="loading">Loading</span></div>
+  <dl>
+    <div><dt>W A S D</dt><dd>Walk or drive</dd></div><div><dt>Mouse</dt><dd>Look around</dd></div><div><dt>F</dt><dd>Get in or out</dd></div><div><dt>Space</dt><dd>Handbrake</dd></div>
+    <div><dt>Shift</dt><dd>Run</dd></div><div><dt>H</dt><dd>Horn</dd></div><div><dt>R</dt><dd>Radio</dd></div><div><dt>M</dt><dd>City map</dd></div>
+  </dl>
+</section>
+
+<div id="hud">
+  <div id="task"><b id="job"></b><span id="jobinfo"></span></div>
+  <div id="purse"><div id="money">K0</div><div id="stars" aria-label="Wanted level"></div></div>
+  <div id="corner"><canvas id="mini" aria-label="Map around you"></canvas><div class="gauge" title="Health"><div id="health"></div></div><div class="gauge car" id="carbar" title="Car" hidden><div id="carhp"></div></div></div>
+  <div id="place"><span id="radio"></span><b id="street">Ndola</b></div>
+  <div id="speedo" hidden><b id="speed">0</b> km/h</div>
+  <div id="toast" role="status"><b id="say"></b><span id="saysub"></span></div>
+</div>
+
+<div id="pads">
+  <div id="stick"><div id="knob"></div></div>
+  <button id="tgas">Go</button><button id="tbrake">Brake</button><button id="thand">Slide</button><button id="tdoor">Door</button><button id="thorn">Horn</button><button id="tradio">Radio</button><button id="tmap">Map</button><button id="tpause">Pause</button>
+</div>
+
+<div id="mapview" hidden><canvas id="bigmap" aria-label="Map of the city"></canvas></div>
+
+<section id="pause" hidden>
+  <h2>Paused</h2>
+  <button id="resume">Resume</button>
+  <label>Sound <input id="volume" type="range" min="0" max="1" step="0.05"></label>
+  <label>Radio <input id="music" type="range" min="0" max="1" step="0.05"></label>
+  <label>Picture <select id="quality"><option value="auto">Automatic</option><option value="3">Ultra</option><option value="2">High</option><option value="1">Medium</option><option value="0">Low</option></select></label>
+  <p>T skips two hours ahead.</p>
+  <div><button id="full" class="quiet">Full screen</button><button id="reset" class="quiet">Reset money</button></div>
+</section>
+
+<a id="credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">Map data © OpenStreetMap contributors</a>
+<script type="module" src="game.js"></script>
+</body>
+</html>

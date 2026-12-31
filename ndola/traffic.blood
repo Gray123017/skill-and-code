@@ -1,0 +1,225 @@
+/// Cars, police and people that move by themselves along the road graph.
+namespace ndola
+
+/// Nothing appears closer than this, except in the first moments of a game.
+pub const SPAWN_NEAR: f32 = 115.0
+pub const SPAWN_FAR: f32 = 230.0
+pub const FORGET: f32 = 270.0
+/// A distance that means nothing is in the way.
+pub const CLEAR: f32 = 1000.0
+/// Drivers stop this far, middle to middle, from what is in front of them.
+pub const STOP_GAP: f32 = 6.0
+
+/// The lane centre at the end of a road: Zambia drives on the left.
+pub fn lane_point(nodes: [Node], from: u32, to: u32, lane: f32) -> Mark {
+    let a = nodes[from.to_u64()]
+    let b = nodes[to.to_u64()]
+    let d = std.f32.max(0.01, dist(a.x, a.z, b.x, b.z))
+    let sn = (b.x - a.x) / d
+    let cs = (b.z - a.z) / d
+    Mark { x: b.x + cs * lane, z: b.z - sn * lane }
+}
+
+pub fn lane_offset(w: Way) -> f32 { if w.oneway != 0 { w.half * 0.35 } else { w.half * 0.5 } }
+
+/// The way to take from `at` when arriving from `from`. Turns back only at a dead end.
+/// With `chase`, picks the way that ends nearest to the player.
+pub fn choose_way(mut g: Game, nodes: [Node], ways: [Way], from: u32, at: u32, chase: bool) -> Option<Way> {
+    let n = nodes[at.to_u64()]
+    if n.count == 0 { return .None }
+    let skip = roll(mut g, n.count)
+    let best: Option<Way> = .None
+    let best_d: f32 = 1000000.0
+    for i in 0..n.count {
+        let w = ways[(n.first + (i + skip) % n.count).to_u64()]
+        if w.to == from && n.count > 1 { continue }
+        let e = nodes[w.to.to_u64()]
+        let d: f32 = if chase { dist(e.x, e.z, g.x, g.z) } else { i.to_f32() }
+        if d < best_d {
+            best_d = d
+            best = .Some(w)
+        }
+    }
+    best
+}
+
+/// A random road point in the ring around the player where things may appear.
+pub fn spawn_point(mut g: Game, nodes: [Node], tries: u32) -> Option<u32> {
+    if nodes.len() == 0 { return .None }
+    let near: f32 = if g.time < 1.0 { 18.0 } else { SPAWN_NEAR }
+    for _i in 0..tries {
+        let k = roll(mut g, nodes.len().to_u32())
+        let n = nodes[k.to_u64()]
+        let d = dist(n.x, n.z, g.x, g.z)
+        if d > near && d < SPAWN_FAR && n.count > 0 { return .Some(k) }
+    }
+    .None
+}
+
+pub fn spawn_car(mut g: Game, mut cars: [Car], i: u64, mode: u32, nodes: [Node], ways: [Way]) {
+    let .Some(at) = spawn_point(mut g, nodes, 40) else { return }
+    let .Some(w) = choose_way(mut g, nodes, ways, at, at, false) else { return }
+    let a = nodes[at.to_u64()]
+    let b = nodes[w.to.to_u64()]
+    let lane = if mode == CAR_PARKED { w.half + 1.3 } else { lane_offset(w) }
+    let h = std.f32.atan2(b.x - a.x, b.z - a.z)
+    // Halfway along, so that nothing starts inside a junction.
+    let x = (a.x + b.x) / 2.0 + h.cos() * lane
+    let z = (a.z + b.z) / 2.0 - h.sin() * lane
+    for k in 0..cars.len() {
+        if cars[k].mode == CAR_OFF { continue }
+        let dx = cars[k].x - x
+        let dz = cars[k].z - z
+        let along = dx * h.sin() + dz * h.cos()
+        let side = dx * h.cos() - dz * h.sin()
+        // A car at the kerb leaves the lane beside it free.
+        if along < 9.0 && along > -9.0 && side < 2.6 && side > -2.6 { return }
+    }
+    let draw = roll(mut g, 10)
+    let kind: u32 = if mode == CAR_POLICE { KIND_POLICE } else if draw < 3 { 1 } else if draw < 5 { 2 } else if draw < 7 { 4 } else { 0 }
+    let speed: f32 = if mode == CAR_PARKED { 0.0 } else { 7.0 }
+    cars[i] = Car {
+        x, z, h, vx: h.sin() * speed, vz: h.cos() * speed, steer: 0.0, hp: 100.0, kind,
+        paint: roll(mut g, 8), mode, from: at, to: w.to, lane, stuck: 0.0, stun: 0.0, speed,
+    }
+}
+
+/// How far ahead of a car a point is, or `CLEAR` when it is not in the car's path.
+pub fn ahead(c: Car, x: f32, z: f32, wide: f32) -> f32 {
+    let sn = c.h.sin()
+    let cs = c.h.cos()
+    let along = (x - c.x) * sn + (z - c.z) * cs
+    let side = (x - c.x) * cs - (z - c.z) * sn
+    if along > 0.5 && side < wide && side > -wide { along } else { CLEAR }
+}
+
+/// The distance from car `i` to the first thing in its path.
+pub fn gap_ahead(g: Game, cars: [Car], peds: [Ped], i: u64) -> f32 {
+    let c = cars[i]
+    let gap = if g.in_car == 0 { ahead(c, g.x, g.z, 1.6) } else { CLEAR }
+    for k in 0..cars.len() {
+        if k != i && cars[k].mode != CAR_OFF { gap = std.f32.min(gap, ahead(c, cars[k].x, cars[k].z, 1.9)) }
+    }
+    for k in 0..peds.len() {
+        if peds[k].mode != PED_OFF { gap = std.f32.min(gap, ahead(c, peds[k].x, peds[k].z, 1.5)) }
+    }
+    gap
+}
+
+/// Moves one traffic or police car for one step.
+pub fn steer_car(mut g: Game, mut cars: [Car], peds: [Ped], i: u64, nodes: [Node], ways: [Way], dt: f32) {
+    let c = cars[i]
+    if c.stun > 0.0 {
+        c.stun -= dt
+        slide(mut c, dt)
+        cars[i] = c
+        return
+    }
+    let police = c.mode == CAR_POLICE
+    let range = dist(c.x, c.z, g.x, g.z)
+    let direct = police && range < 38.0 && c.stuck < 2.0
+    let goal = if direct { Mark { x: g.x, z: g.z } } else { lane_point(nodes, c.from, c.to, c.lane) }
+    let to_goal = dist(c.x, c.z, goal.x, goal.z)
+    let want_h = std.f32.atan2(goal.x - c.x, goal.z - c.z)
+    let off = wrap_angle(want_h - c.h)
+    let sharp = std.f32.min(1.0, off * off * 1.6)
+    let cruise: f32 = if direct {
+        std.f32.min(27.0, std.f32.max(0.0, g.speed) + range * 0.7 - 3.0)
+    } else if police { 17.0 + g.wanted * 1.6 } else { 8.0 + c.paint.to_f32() * 0.5 }
+    let want = std.f32.max(3.0, cruise * (1.0 - sharp * 0.75))
+    if direct && range < 6.0 { want = 0.0 }
+    if !police && c.stuck < 6.0 {
+        // Slow down in step with the gap, so that cars roll to a stop.
+        want = std.f32.clamp((gap_ahead(g, cars, peds, i) - STOP_GAP) * 1.1, 0.0, want)
+    }
+    let rate: f32 = if want > c.speed { 7.0 } else { 17.0 }
+    c.speed += std.f32.clamp(want - c.speed, -rate * dt, rate * dt)
+    c.h = turn_to(c.h, want_h, std.f32.min(2.8, 0.5 + c.speed * 0.35) * dt * (if c.speed > 0.3 { 1.0 } else { 0.0 }))
+    c.vx = c.h.sin() * c.speed
+    c.vz = c.h.cos() * c.speed
+    let bx = c.x
+    let bz = c.z
+    c.x += c.vx * dt
+    c.z += c.vz * dt
+    c.steer = std.f32.clamp(-off, -1.0, 1.0)
+    let moving = dist(bx, bz, c.x, c.z) > 0.8 * dt
+    c.stuck = if moving { std.f32.max(0.0, c.stuck - dt) } else { c.stuck + dt }
+    if direct {
+        // Remember where the road is, for when the player gets away.
+        let n = nodes[c.to.to_u64()]
+        if dist(n.x, n.z, c.x, c.z) > 30.0 {
+            let k = nearest_node(nodes, c.x, c.z)
+            c.from = k
+            c.to = k
+        }
+    } else if to_goal < std.f32.max(3.0, c.speed * 0.35) || c.from == c.to {
+        if choose_way(mut g, nodes, ways, c.from, c.to, police) is .Some(w) {
+            c.from = c.to
+            c.to = w.to
+            c.lane = lane_offset(w)
+        }
+    }
+    cars[i] = c
+}
+
+pub fn nearest_node(nodes: [Node], x: f32, z: f32) -> u32 {
+    let best: u32 = 0
+    let best_d: f32 = 1000000.0
+    for i in 0..nodes.len() {
+        let d = dist(nodes[i].x, nodes[i].z, x, z)
+        if d < best_d && nodes[i].count > 0 {
+            best_d = d
+            best = i.to_u32()
+        }
+    }
+    best
+}
+
+pub fn spawn_ped(mut g: Game, mut p: Ped, nodes: [Node], ways: [Way]) {
+    let .Some(at) = spawn_point(mut g, nodes, 12) else { return }
+    let .Some(w) = choose_way(mut g, nodes, ways, at, at, false) else { return }
+    let sign: f32 = if roll(mut g, 2) == 0 { 1.0 } else { -1.0 }
+    let side = sign * (w.half + 1.4 + chance(mut g))
+    let e = lane_point(nodes, w.to, at, -side)
+    p = Ped {
+        x: e.x, z: e.z, h: 0.0, vx: 0.0, vz: 0.0, mode: PED_WALK, t: 0.0, from: at, to: w.to,
+        side, looks: roll(mut g, 4096), phase: chance(mut g) * 6.0,
+    }
+}
+
+pub fn walk_ped(mut g: Game, mut p: Ped, nodes: [Node], ways: [Way], dt: f32) {
+    if p.mode == PED_DOWN {
+        let keep = std.f32.exp(-3.0 * dt)
+        p.vx = p.vx * keep
+        p.vz = p.vz * keep
+        p.x += p.vx * dt
+        p.z += p.vz * dt
+        p.t -= dt
+        if p.t <= 0.0 {
+            p.mode = PED_FLEE
+            p.t = 3.0
+        }
+        return
+    }
+    let pace: f32 = 1.35
+    if p.mode == PED_FLEE {
+        pace = 4.6
+        p.t -= dt
+        if p.t <= 0.0 { p.mode = PED_WALK }
+        p.h = turn_to(p.h, std.f32.atan2(p.x - g.x, p.z - g.z), 9.0 * dt)
+    } else {
+        let goal = lane_point(nodes, p.from, p.to, p.side)
+        p.h = turn_to(p.h, std.f32.atan2(goal.x - p.x, goal.z - p.z), 6.0 * dt)
+        if dist(p.x, p.z, goal.x, goal.z) < 1.6 {
+            if choose_way(mut g, nodes, ways, p.from, p.to, false) is .Some(w) {
+                let sign: f32 = if p.side < 0.0 { -1.0 } else { 1.0 }
+                p.from = p.to
+                p.to = w.to
+                p.side = sign * (w.half + 1.8)
+            }
+        }
+    }
+    p.x += p.h.sin() * pace * dt
+    p.z += p.h.cos() * pace * dt
+    p.phase += pace * dt * 2.6
+}

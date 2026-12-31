@@ -1,0 +1,106 @@
+{
+  "name": "ndola-drive",
+  "productName": "Ndola Drive",
+  "version": "1.0.0",
+  "description": "A 3D open-world driving game on the real streets of Ndola, Zambia",
+  "homepage": "https://github.com/Gray123017/skill-and-code",
+  "author": {
+    "name": "Gray123017",
+    "email": "Gray123017@users.noreply.github.com"
+  },
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "main.cjs",
+  "scripts": {
+    "start": "node -e \"require('fs').cpSync('../web','web',{recursive:true})\" && electron .",
+    "linux": "electron-builder --linux --x64",
+    "windows": "electron-builder --win --x64"
+  },
+  "devDependencies": {
+    "electron": "45.8.0",
+    "electron-builder": "26.18.1"
+  },
+  "build": {
+    "appId": "io.github.gray123017.ndoladrive",
+    "productName": "Ndola Drive",
+    "artifactName": "ndola-drive-${version}-${arch}.${ext}",
+    "directories": {
+      "output": "dist",
+      "buildResources": "."
+    },
+    "files": [
+      "main.cjs",
+      "icon.png",
+      {
+        "from": "../web",
+        "to": "web"
+      }
+    ],
+    "electronLanguages": [
+      "en-US"
+    ],
+    "npmRebuild": false,
+    "publish": null,
+    "linux": {
+      "target": [
+        "deb",
+        "rpm"
+      ],
+      "category": "Game",
+      "icon": "icon.png",
+      "executableName": "ndola-drive",
+      "maintainer": "Gray123017 <Gray123017@users.noreply.github.com>",
+      "synopsis": "Open-world driving on the streets of Ndola",
+      "syncDesktopName": true
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "artifactName": "ndola-drive-${version}-windows-x64-setup.${ext}"
+    },
+    "deb": {
+      "depends": [
+        "libgtk-3-0",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libatspi2.0-0",
+        "libuuid1",
+        "libsecret-1-0",
+        "libgbm1",
+        "libasound2t64 | libasound2"
+      ]
+    },
+    "rpm": {
+      "depends": [
+        "gtk3",
+        "libnotify",
+        "nss",
+        "libXScrnSaver",
+        "libXtst",
+        "xdg-utils",
+        "at-spi2-core",
+        "libuuid",
+        "libsecret",
+        "mesa-libgbm",
+        "alsa-lib"
+      ]
+    }
+  },
+  "desktopName": "ndola-drive.desktop"
+}

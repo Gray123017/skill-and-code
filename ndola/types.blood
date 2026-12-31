@@ -1,0 +1,190 @@
+/// State shared with the page. Every field is four bytes, so `web/game.js` reads these structs
+/// as typed arrays: a change to field order here needs the same change there.
+///
+/// Axes: x points east, z points south, distances are metres. A heading `h` faces
+/// `(sin h, cos h)`, and its left side is `(cos h, -sin h)`.
+namespace ndola
+
+pub const CAR_OFF: u32 = 0
+pub const CAR_PARKED: u32 = 1
+pub const CAR_TRAFFIC: u32 = 2
+pub const CAR_POLICE: u32 = 3
+pub const CAR_PLAYER: u32 = 4
+
+pub const KIND_POLICE: u32 = 3
+
+pub const PED_OFF: u32 = 0
+pub const PED_WALK: u32 = 1
+pub const PED_FLEE: u32 = 2
+pub const PED_DOWN: u32 = 3
+
+pub const PLAYING: u32 = 0
+pub const WASTED: u32 = 1
+pub const BUSTED: u32 = 2
+
+pub const JOB_NONE: u32 = 0
+pub const JOB_PICKUP: u32 = 1
+pub const JOB_DROP: u32 = 2
+
+pub const BTN_ENTER: u32 = 1
+pub const BTN_BRAKE: u32 = 2
+pub const BTN_RUN: u32 = 4
+
+pub const EV_CRASH: u32 = 1
+pub const EV_PED: u32 = 2
+pub const EV_PICKUP: u32 = 4
+pub const EV_PAID: u32 = 8
+pub const EV_LATE: u32 = 16
+pub const EV_ENTER: u32 = 32
+pub const EV_EXIT: u32 = 64
+pub const EV_WASTED: u32 = 128
+pub const EV_BUSTED: u32 = 256
+pub const EV_STAR: u32 = 512
+pub const EV_RESPAWN: u32 = 1024
+
+/// Collision grid: square cells, `GRID` by `GRID`, centred on the origin.
+pub const CELL: f32 = 32.0
+pub const GRID: u32 = 100
+
+@repr(C)
+pub struct Game {
+    pub x: f32
+    pub z: f32
+    pub h: f32
+    pub speed: f32
+    pub in_car: u32
+    pub car: u32
+    pub hp: f32
+    pub money: f32
+    pub wanted: f32
+    pub unseen: f32
+    pub bust: f32
+    pub state: u32
+    pub state_t: f32
+    pub seed: u32
+    pub time: f32
+    pub job: u32
+    pub job_from: u32
+    pub job_to: u32
+    pub job_t: f32
+    pub job_pay: f32
+    pub jobs_done: u32
+    pub events: u32
+    pub hit: f32
+    pub paid: f32
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Car {
+    pub x: f32
+    pub z: f32
+    pub h: f32
+    pub vx: f32
+    pub vz: f32
+    pub steer: f32
+    pub hp: f32
+    pub kind: u32
+    pub paint: u32
+    pub mode: u32
+    pub from: u32
+    pub to: u32
+    pub lane: f32
+    pub stuck: f32
+    pub stun: f32
+    pub speed: f32
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Ped {
+    pub x: f32
+    pub z: f32
+    pub h: f32
+    pub vx: f32
+    pub vz: f32
+    pub mode: u32
+    pub t: f32
+    pub from: u32
+    pub to: u32
+    pub side: f32
+    pub looks: u32
+    pub phase: f32
+}
+
+/// A point in the road graph. Its ways out are `ways[first..first + count]`.
+@repr(C)
+@derive(Copy)
+pub struct Node {
+    pub x: f32
+    pub z: f32
+    pub first: u32
+    pub count: u32
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Way {
+    pub to: u32
+    pub half: f32
+    pub oneway: u32
+    pub class: u32
+}
+
+/// One wall of a building.
+@repr(C)
+@derive(Copy)
+pub struct Wall {
+    pub ax: f32
+    pub az: f32
+    pub bx: f32
+    pub bz: f32
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Mark {
+    pub x: f32
+    pub z: f32
+}
+
+/// Player input for one step. On foot, `ix`/`iz` is the walking direction. In a car, `ix`
+/// steers (right is positive) and `iz` is the throttle (negative brakes, then reverses).
+@derive(Copy)
+pub struct Input {
+    pub ix: f32
+    pub iz: f32
+    pub buttons: u32
+    pub dt: f32
+}
+
+pub fn pressed(i: Input, button: u32) -> bool { i.buttons & button != 0 }
+
+@overflow(wrap)
+pub fn next_random(seed: u32) -> u32 {
+    let s: u32 = if seed == 0 { 0x9E37_79B9 } else { seed }
+    s = s ^ (s << 13)
+    s = s ^ (s >> 17)
+    s ^ (s << 5)
+}
+
+/// A random index below `n`, or 0 when `n` is 0.
+pub fn roll(mut g: Game, n: u32) -> u32 {
+    g.seed = next_random(g.seed)
+    if n == 0 { 0 } else { (g.seed >> 4) % n }
+}
+
+/// A random number from 0 up to 1.
+pub fn chance(mut g: Game) -> f32 { roll(mut g, 10000).to_f32() / 10000.0 }
+
+pub fn dist(ax: f32, az: f32, bx: f32, bz: f32) -> f32 { std.f32.hypot(ax - bx, az - bz) }
+
+/// `a` wrapped into -PI..PI.
+pub fn wrap_angle(a: f32) -> f32 {
+    std.f32.rem_euclid(a + std.f32.PI, std.f32.TAU) - std.f32.PI
+}
+
+/// Turns heading `h` toward `want` by at most `step`.
+pub fn turn_to(h: f32, want: f32, step: f32) -> f32 {
+    wrap_angle(h + std.f32.clamp(wrap_angle(want - h), -step, step))
+}

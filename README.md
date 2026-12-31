@@ -3,6 +3,7 @@
 Experiments in [Blood](https://github.com/anomalyco/blood), an early pre-alpha programming language.
 
 - `.claude/skills/blood/`: the Blood 0.0.29 agent skill, copied from the official release (MIT, see its `LICENSE`)
+- `ndola/`: [Ndola Drive](ndola/README.md), a 3D driving game on the real streets of Ndola, with installers for Windows, Fedora and Kali
 - `hello/`: starter project
 
 ## Setup

@@ -1,0 +1,174 @@
+/// Car handling and collisions.
+namespace ndola
+
+pub const CAR_RADIUS: f32 = 1.0
+/// The front and back collision circles sit this far from the middle of a car.
+pub const CAR_REACH: f32 = 1.25
+pub const PED_RADIUS: f32 = 0.4
+
+@derive(Copy)
+pub struct Push {
+    pub x: f32
+    pub z: f32
+    pub nx: f32
+    pub nz: f32
+    pub hit: bool
+}
+
+/// The grid cell that holds a point, or `GRID * GRID` when the point is outside the grid.
+pub fn cell_of(x: f32, z: f32) -> u32 {
+    let half = GRID.to_f32() * CELL / 2.0
+    let cx = (x + half) / CELL
+    let cz = (z + half) / CELL
+    let n = GRID.to_f32()
+    if cx < 0.0 || cz < 0.0 || cx >= n || cz >= n { return GRID * GRID }
+    cz.to_u32() * GRID + cx.to_u32()
+}
+
+/// Moves a circle out of any wall it overlaps. `starts` has one more entry than there are cells.
+pub fn push_out(x0: f32, z0: f32, r: f32, walls: [Wall], starts: [u32]) -> Push {
+    let p = Push { x: x0, z: z0, nx: 0.0, nz: 0.0, hit: false }
+    let cell = cell_of(x0, z0).to_u64()
+    if cell + 1 >= starts.len() { return p }
+    for i in starts[cell].to_u64()..starts[cell + 1].to_u64() {
+        let w = walls[i]
+        let dx = w.bx - w.ax
+        let dz = w.bz - w.az
+        let len2 = dx * dx + dz * dz
+        if len2 < 0.0001 { continue }
+        let t = std.f32.clamp(((p.x - w.ax) * dx + (p.z - w.az) * dz) / len2, 0.0, 1.0)
+        let ox = p.x - w.ax - t * dx
+        let oz = p.z - w.az - t * dz
+        let d = std.f32.hypot(ox, oz)
+        if d < r && d > 0.0001 {
+            p.nx = ox / d
+            p.nz = oz / d
+            p.x += p.nx * (r - d)
+            p.z += p.nz * (r - d)
+            p.hit = true
+        }
+    }
+    p
+}
+
+/// Free driving: engine, brakes, steering and tyre grip. `max` is the top speed.
+pub fn drive(mut c: Car, steer: f32, throttle: f32, handbrake: bool, max: f32, dt: f32) {
+    let sn = c.h.sin()
+    let cs = c.h.cos()
+    let fwd = c.vx * sn + c.vz * cs
+    c.steer += (steer - c.steer) * std.f32.min(1.0, 9.0 * dt)
+    let pace = if fwd < 0.0 { -fwd } else { fwd }
+    let turn = std.f32.min(pace / 7.0, 1.0) * 2.3 / (1.0 + pace * 0.04)
+    if handbrake { turn = turn * 1.45 }
+    let way: f32 = if fwd < 0.0 { -1.0 } else { 1.0 }
+    c.h = wrap_angle(c.h - c.steer * turn * way * dt)
+
+    // Split the velocity along the new heading: what is left sideways is the slide.
+    sn = c.h.sin()
+    cs = c.h.cos()
+    fwd = c.vx * sn + c.vz * cs
+    let side = c.vx * cs - c.vz * sn
+    if throttle > 0.0 {
+        let pull: f32 = if fwd < 0.0 { 24.0 } else { 11.0 * std.f32.max(0.0, 1.0 - fwd * fwd / (max * max)) }
+        fwd += pull * throttle * dt
+    } else if throttle < 0.0 {
+        if fwd > 0.4 {
+            fwd = std.f32.max(0.0, fwd + 24.0 * throttle * dt)
+        } else {
+            fwd = std.f32.max(-9.0, fwd + 8.0 * throttle * dt)
+        }
+    }
+    if handbrake {
+        let drop = 9.0 * dt
+        fwd = if fwd > drop { fwd - drop } else if fwd < -drop { fwd + drop } else { 0.0 }
+    }
+    let drag: f32 = if throttle == 0.0 { 0.35 } else { 0.05 }
+    fwd = fwd * (1.0 - drag * dt)
+    let grip: f32 = if handbrake { 1.5 } else { 8.0 }
+    side = side * std.f32.exp(-grip * dt)
+    c.vx = sn * fwd + cs * side
+    c.vz = cs * fwd - sn * side
+    c.speed = fwd
+    c.x += c.vx * dt
+    c.z += c.vz * dt
+}
+
+/// Slides a car after a knock, until the tyres stop it.
+pub fn slide(mut c: Car, dt: f32) {
+    let keep = std.f32.exp(-2.4 * dt)
+    c.vx = c.vx * keep
+    c.vz = c.vz * keep
+    c.x += c.vx * dt
+    c.z += c.vz * dt
+    c.speed = 0.0
+}
+
+/// Keeps a car out of buildings. Returns the speed of the hardest knock.
+pub fn hit_walls(mut c: Car, walls: [Wall], starts: [u32]) -> f32 {
+    let worst: f32 = 0.0
+    let ends: [f32; 2] = [CAR_REACH, -CAR_REACH]
+    for i in 0..2 {
+        let sn = c.h.sin()
+        let cs = c.h.cos()
+        let ex = c.x + sn * ends[i]
+        let ez = c.z + cs * ends[i]
+        let p = push_out(ex, ez, CAR_RADIUS, walls, starts)
+        if p.hit {
+            c.x += p.x - ex
+            c.z += p.z - ez
+            let into = -(c.vx * p.nx + c.vz * p.nz)
+            if into > 0.0 {
+                c.vx += p.nx * into * 1.2
+                c.vz += p.nz * into * 1.2
+                // Turn along the wall so that a glancing hit slides past.
+                let lever = (p.nx * cs - p.nz * sn) * ends[i]
+                c.h = wrap_angle(c.h + std.f32.clamp(lever * into * 0.012, -0.12, 0.12))
+                worst = std.f32.max(worst, into)
+            }
+        }
+    }
+    worst
+}
+
+/// Separates two cars and shares their momentum. Returns the closing speed, or 0 for no contact.
+pub fn bump(mut a: Car, mut b: Car) -> f32 {
+    if dist(a.x, a.z, b.x, b.z) > 5.0 { return 0.0 }
+    let worst: f32 = 0.0
+    let ends: [f32; 2] = [CAR_REACH, -CAR_REACH]
+    for i in 0..2 {
+        for k in 0..2 {
+            let ax = a.x + a.h.sin() * ends[i]
+            let az = a.z + a.h.cos() * ends[i]
+            let bx = b.x + b.h.sin() * ends[k]
+            let bz = b.z + b.h.cos() * ends[k]
+            let d = dist(ax, az, bx, bz)
+            if d < CAR_RADIUS * 2.0 && d > 0.001 {
+                let nx = (ax - bx) / d
+                let nz = (az - bz) / d
+                let gap = (CAR_RADIUS * 2.0 - d) / 2.0
+                a.x += nx * gap
+                a.z += nz * gap
+                b.x -= nx * gap
+                b.z -= nz * gap
+                let into = -((a.vx - b.vx) * nx + (a.vz - b.vz) * nz)
+                if into > 0.0 {
+                    let j = into * 0.62
+                    a.vx += nx * j
+                    a.vz += nz * j
+                    b.vx -= nx * j
+                    b.vz -= nz * j
+                    worst = std.f32.max(worst, into)
+                }
+            }
+        }
+    }
+    worst
+}
+
+/// How far a point is from the body of a car.
+pub fn gap_to_car(c: Car, x: f32, z: f32) -> f32 {
+    let sn = c.h.sin()
+    let cs = c.h.cos()
+    let along = std.f32.clamp((x - c.x) * sn + (z - c.z) * cs, -CAR_REACH, CAR_REACH)
+    dist(x, z, c.x + sn * along, c.z + cs * along) - CAR_RADIUS
+}

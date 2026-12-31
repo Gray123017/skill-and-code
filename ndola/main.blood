@@ -1,0 +1,407 @@
+/// The rules of the game: the player, jobs, the police and one simulation step.
+namespace ndola
+
+/// The last cars in the list are kept for the police.
+pub const POLICE_CARS: u64 = 6
+pub const PARKED_CARS: u64 = 8
+
+pub fn emit(mut g: Game, event: u32) { g.events = g.events | event }
+
+pub fn commit_crime(mut g: Game, stars: f32) {
+    let before = g.wanted.floor()
+    g.wanted = std.f32.min(5.0, g.wanted + stars)
+    g.unseen = 0.0
+    if g.wanted.floor() > before { emit(mut g, EV_STAR) }
+}
+
+pub fn hurt(mut g: Game, amount: f32) {
+    g.hp -= amount
+    if g.hp <= 0.0 && g.state == PLAYING {
+        g.hp = 0.0
+        g.state = WASTED
+        g.state_t = 4.0
+        emit(mut g, EV_WASTED)
+    }
+}
+
+/// Offers a passenger at a random place that is neither next door nor across town.
+pub fn new_job(mut g: Game, marks: [Mark]) {
+    let n = marks.len().to_u32()
+    if n < 2 { return }
+    g.job = JOB_PICKUP
+    for _i in 0..24 {
+        g.job_from = roll(mut g, n)
+        let a = marks[g.job_from.to_u64()]
+        let d = dist(a.x, a.z, g.x, g.z)
+        if d > 90.0 && d < 900.0 { break }
+    }
+    for _i in 0..24 {
+        g.job_to = roll(mut g, n)
+        let a = marks[g.job_from.to_u64()]
+        let b = marks[g.job_to.to_u64()]
+        if g.job_to != g.job_from && dist(a.x, a.z, b.x, b.z) > 450.0 { break }
+    }
+    if g.job_to == g.job_from { g.job_to = (g.job_from + 1) % n }
+}
+
+pub fn run_job(mut g: Game, marks: [Mark], dt: f32) {
+    if g.job == JOB_NONE {
+        new_job(mut g, marks)
+        return
+    }
+    let place = marks[(if g.job == JOB_PICKUP { g.job_from } else { g.job_to }).to_u64()]
+    let slow = g.speed < 2.5 && g.speed > -2.5
+    let there = g.in_car != 0 && slow && dist(g.x, g.z, place.x, place.z) < 9.0
+    if g.job == JOB_PICKUP {
+        if there {
+            let b = marks[g.job_to.to_u64()]
+            let d = dist(g.x, g.z, b.x, b.z)
+            g.job = JOB_DROP
+            g.job_t = 25.0 + d / 6.5
+            g.job_pay = (30.0 + d * 0.11).round()
+            emit(mut g, EV_PICKUP)
+        }
+        return
+    }
+    g.job_t -= dt
+    if there {
+        g.paid = g.job_pay + (g.job_t * 0.8).round()
+        g.money += g.paid
+        g.jobs_done += 1
+        g.job = JOB_NONE
+        emit(mut g, EV_PAID)
+    } else if g.job_t <= 0.0 {
+        g.job = JOB_NONE
+        emit(mut g, EV_LATE)
+    }
+}
+
+/// Gets in the nearest car, or out of the current one.
+pub fn use_door(mut g: Game, mut cars: [Car], mut peds: [Ped], walls: [Wall], starts: [u32]) {
+    if g.in_car != 0 {
+        let c = cars[g.car.to_u64()]
+        if c.speed > 6.0 || c.speed < -6.0 { return }
+        // Zambian cars are right-hand drive, so try the right side first.
+        let sides: [f32; 2] = [-2.0, 2.0]
+        for i in 0..2 {
+            let x = c.x + c.h.cos() * sides[i]
+            let z = c.z - c.h.sin() * sides[i]
+            let p = push_out(x, z, PED_RADIUS, walls, starts)
+            if !p.hit || i == 1 {
+                g.x = p.x
+                g.z = p.z
+                break
+            }
+        }
+        cars[g.car.to_u64()].mode = CAR_PARKED
+        cars[g.car.to_u64()].vx = 0.0
+        cars[g.car.to_u64()].vz = 0.0
+        g.in_car = 0
+        g.speed = 0.0
+        emit(mut g, EV_EXIT)
+        return
+    }
+    let best: Option<u64> = .None
+    let best_d: f32 = 3.2
+    for i in 0..cars.len() {
+        let c = cars[i]
+        if c.mode == CAR_OFF || c.speed > 9.0 { continue }
+        let d = gap_to_car(c, g.x, g.z)
+        if d < best_d {
+            best_d = d
+            best = .Some(i)
+        }
+    }
+    let .Some(i) = best else { return }
+    let c = cars[i]
+    if c.mode != CAR_PARKED {
+        commit_crime(mut g, if c.mode == CAR_POLICE { 1.5 } else { 0.5 })
+        // The driver runs for it.
+        for k in 0..peds.len() {
+            if peds[k].mode == PED_OFF || dist(peds[k].x, peds[k].z, g.x, g.z) > 90.0 {
+                peds[k] = Ped {
+                    x: c.x - c.h.cos() * 2.2, z: c.z + c.h.sin() * 2.2, h: c.h, vx: 0.0, vz: 0.0,
+                    mode: PED_FLEE, t: 6.0, from: c.from, to: c.to, side: 5.0,
+                    looks: roll(mut g, 4096), phase: 0.0,
+                }
+                break
+            }
+        }
+    }
+    cars[i].mode = CAR_PLAYER
+    cars[i].stun = 0.0
+    cars[i].stuck = 0.0
+    g.in_car = 1
+    g.car = i.to_u32()
+    emit(mut g, EV_ENTER)
+}
+
+pub fn move_player(mut g: Game, mut cars: [Car], input: Input, walls: [Wall], starts: [u32]) {
+    let dt = input.dt
+    if g.in_car != 0 {
+        let c = cars[g.car.to_u64()]
+        let tops: [f32; 5] = [39.0, 29.0, 34.0, 44.0, 37.0]
+        let gas = if c.hp > 0.0 { input.iz } else { 0.0 }
+        drive(mut c, input.ix, gas, pressed(input, BTN_BRAKE), tops[(c.kind % 5).to_u64()], dt)
+        let knock = hit_walls(mut c, walls, starts)
+        if knock > 5.0 {
+            c.hp = std.f32.max(0.0, c.hp - (knock - 4.0) * 1.7)
+            g.hit = std.f32.max(g.hit, knock)
+            emit(mut g, EV_CRASH)
+            if knock > 14.0 { hurt(mut g, (knock - 14.0) * 1.8) }
+        }
+        cars[g.car.to_u64()] = c
+        return
+    }
+    let len = std.f32.hypot(input.ix, input.iz)
+    let top: f32 = if pressed(input, BTN_RUN) { 7.5 } else { 4.2 }
+    let want = std.f32.min(1.0, len) * top
+    g.speed += (want - g.speed) * std.f32.min(1.0, 10.0 * dt)
+    if len > 0.05 { g.h = turn_to(g.h, std.f32.atan2(input.ix, input.iz), 12.0 * dt) }
+    g.x += g.h.sin() * g.speed * dt
+    g.z += g.h.cos() * g.speed * dt
+    let p = push_out(g.x, g.z, PED_RADIUS, walls, starts)
+    g.x = p.x
+    g.z = p.z
+}
+
+/// Contacts between cars, people and the player on foot.
+pub fn collide_all(mut g: Game, mut cars: [Car], mut peds: [Ped], walls: [Wall], starts: [u32]) {
+    for i in 0..cars.len() {
+        if cars[i].mode == CAR_OFF { continue }
+        for k in i + 1..cars.len() {
+            if cars[k].mode == CAR_OFF { continue }
+            if dist(cars[i].x, cars[i].z, cars[k].x, cars[k].z) > 5.0 { continue }
+            let a = cars[i]
+            let b = cars[k]
+            let knock = bump(mut a, mut b)
+            if knock > 2.5 {
+                a.hp = std.f32.max(0.0, a.hp - knock * 0.7)
+                b.hp = std.f32.max(0.0, b.hp - knock * 0.7)
+                if a.mode != CAR_PLAYER { a.stun = 1.1 }
+                if b.mode != CAR_PLAYER { b.stun = 1.1 }
+                if a.mode == CAR_PLAYER || b.mode == CAR_PLAYER {
+                    g.hit = std.f32.max(g.hit, knock)
+                    emit(mut g, EV_CRASH)
+                    if knock > 13.0 { hurt(mut g, (knock - 13.0) * 1.5) }
+                    let law = a.mode == CAR_POLICE || b.mode == CAR_POLICE
+                    if law && g.speed > 6.0 { commit_crime(mut g, 0.25) }
+                    if !law && knock > 6.0 { commit_crime(mut g, 0.12) }
+                }
+            }
+            cars[i] = a
+            cars[k] = b
+        }
+        let c = cars[i]
+        if c.mode != CAR_PLAYER { let _ = hit_walls(mut c, walls, starts) }
+        cars[i] = c
+        let pace = std.f32.hypot(c.vx, c.vz)
+        for k in 0..peds.len() {
+            let p = peds[k]
+            if p.mode == PED_OFF || p.mode == PED_DOWN { continue }
+            let gap = gap_to_car(c, p.x, p.z)
+            if gap < PED_RADIUS && pace > 2.5 {
+                peds[k].mode = PED_DOWN
+                peds[k].t = 7.0
+                peds[k].vx = c.vx * 0.9
+                peds[k].vz = c.vz * 0.9
+                if c.mode == CAR_PLAYER {
+                    emit(mut g, EV_PED)
+                    commit_crime(mut g, 1.0)
+                }
+            } else if c.mode == CAR_PLAYER && pace > 7.0 && gap < 9.0 && p.mode == PED_WALK {
+                peds[k].mode = PED_FLEE
+                peds[k].t = 1.6
+            }
+        }
+        if g.in_car == 0 {
+            let gap = gap_to_car(c, g.x, g.z)
+            if gap < PED_RADIUS {
+                let d = std.f32.max(0.01, dist(g.x, g.z, c.x, c.z))
+                let out = PED_RADIUS - gap
+                g.x += (g.x - c.x) / d * out
+                g.z += (g.z - c.z) / d * out
+                if pace > 4.0 && c.stun <= 0.0 {
+                    cars[i].stun = 1.0
+                    g.hit = std.f32.max(g.hit, pace)
+                    emit(mut g, EV_CRASH)
+                    hurt(mut g, pace * 2.2)
+                }
+            }
+        }
+    }
+}
+
+pub fn run_police(mut g: Game, cars: [Car], dt: f32) {
+    if g.wanted <= 0.0 {
+        g.bust = 0.0
+        return
+    }
+    let nearest: f32 = 1000000.0
+    for i in 0..cars.len() {
+        if cars[i].mode == CAR_POLICE { nearest = std.f32.min(nearest, dist(cars[i].x, cars[i].z, g.x, g.z)) }
+    }
+    g.unseen = if nearest < 75.0 && g.wanted >= 1.0 { 0.0 } else { g.unseen + dt }
+    if g.unseen > 9.0 {
+        g.unseen = 0.0
+        g.wanted = std.f32.max(0.0, g.wanted.ceil() - 1.0)
+    }
+    let still = g.speed < 1.6 && g.speed > -1.6
+    if g.wanted >= 1.0 && still && nearest < 8.0 {
+        g.bust += dt
+    } else {
+        g.bust = std.f32.max(0.0, g.bust - dt)
+    }
+    if g.bust > 3.0 && g.state == PLAYING {
+        g.state = BUSTED
+        g.state_t = 4.0
+        g.paid = std.f32.min(g.money, 60.0 * g.wanted.floor())
+        g.money -= g.paid
+        emit(mut g, EV_BUSTED)
+    }
+}
+
+/// Puts the player back at the first landmark, the hospital.
+pub fn respawn(mut g: Game, mut cars: [Car], marks: [Mark]) {
+    if g.in_car != 0 { cars[g.car.to_u64()].mode = CAR_OFF }
+    if marks.len() > 0 {
+        g.x = marks[0].x
+        g.z = marks[0].z
+    }
+    for i in 0..cars.len() {
+        if cars[i].mode == CAR_POLICE || dist(cars[i].x, cars[i].z, g.x, g.z) < 12.0 { cars[i].mode = CAR_OFF }
+    }
+    g.in_car = 0
+    g.speed = 0.0
+    g.hp = 100.0
+    g.wanted = 0.0
+    g.bust = 0.0
+    g.state = PLAYING
+    g.job = JOB_NONE
+    g.time = 0.0
+    emit(mut g, EV_RESPAWN)
+}
+
+/// Decides which cars and people exist, then moves them.
+pub fn run_world(
+    mut g: Game, mut cars: [Car], mut peds: [Ped], nodes: [Node], ways: [Way],
+    walls: [Wall], starts: [u32], dt: f32,
+) {
+    let first_police = cars.len() - std.num.min(POLICE_CARS, cars.len())
+    let first_parked = first_police - std.num.min(PARKED_CARS, first_police)
+    let squad: u64 = if g.wanted < 1.0 { 0 } else { g.wanted.to_u64() + 1 }
+    let budget: u32 = if g.time < 1.0 { 60 } else { 2 }
+    for i in 0..cars.len() {
+        let c = cars[i]
+        let role = if i >= first_police { CAR_POLICE } else if i >= first_parked { CAR_PARKED } else { CAR_TRAFFIC }
+        if c.mode == CAR_PLAYER { continue }
+        if c.mode == CAR_OFF {
+            if role == CAR_POLICE {
+                // Outside the budget: ordinary cars must never hold up the police.
+                if i - first_police < squad { spawn_car(mut g, mut cars, i, role, nodes, ways) }
+            } else if budget > 0 {
+                budget -= 1
+                spawn_car(mut g, mut cars, i, role, nodes, ways)
+            }
+            continue
+        }
+        let far = dist(c.x, c.z, g.x, g.z)
+        let idle = c.mode == CAR_TRAFFIC && c.stuck > 14.0 && far > 60.0
+        let dismissed = c.mode == CAR_POLICE && g.wanted < 1.0 && far > 90.0
+        if far > FORGET || idle || dismissed {
+            cars[i].mode = CAR_OFF
+            continue
+        }
+        if c.mode == CAR_PARKED {
+            slide(mut c, dt)
+            cars[i] = c
+        } else if c.hp > 0.0 {
+            steer_car(mut g, mut cars, peds, i, nodes, ways, dt)
+        } else {
+            cars[i].mode = CAR_PARKED
+        }
+    }
+    let walkers: u32 = if g.time < 1.0 { 100 } else { 3 }
+    for i in 0..peds.len() {
+        let p = peds[i]
+        if p.mode == PED_OFF {
+            if walkers > 0 {
+                walkers -= 1
+                spawn_ped(mut g, mut p, nodes, ways)
+            }
+        } else if dist(p.x, p.z, g.x, g.z) > FORGET {
+            p.mode = PED_OFF
+        } else {
+            walk_ped(mut g, mut p, nodes, ways, dt)
+            let clear = push_out(p.x, p.z, PED_RADIUS, walls, starts)
+            p.x = clear.x
+            p.z = clear.z
+        }
+        peds[i] = p
+    }
+}
+
+/// One step of the whole game.
+pub fn step(
+    mut g: Game, mut cars: [Car], mut peds: [Ped], nodes: [Node], ways: [Way],
+    walls: [Wall], starts: [u32], marks: [Mark], input: Input,
+) {
+    let dt = input.dt
+    g.time += dt
+    run_world(mut g, mut cars, mut peds, nodes, ways, walls, starts, dt)
+    if g.state == PLAYING {
+        if pressed(input, BTN_ENTER) { use_door(mut g, mut cars, mut peds, walls, starts) }
+        move_player(mut g, mut cars, input, walls, starts)
+        run_job(mut g, marks, dt)
+        run_police(mut g, cars, dt)
+        if g.hp < 100.0 { g.hp = std.f32.min(100.0, g.hp + dt * 0.8) }
+    } else {
+        g.state_t -= dt
+        if g.in_car != 0 {
+            let c = cars[g.car.to_u64()]
+            drive(mut c, 0.0, 0.0, true, 30.0, dt)
+            let _ = hit_walls(mut c, walls, starts)
+            cars[g.car.to_u64()] = c
+        }
+        if g.state_t <= 0.0 { respawn(mut g, mut cars, marks) }
+    }
+    collide_all(mut g, mut cars, mut peds, walls, starts)
+    if g.in_car != 0 {
+        let c = cars[g.car.to_u64()]
+        g.x = c.x
+        g.z = c.z
+        g.h = c.h
+        g.speed = c.speed
+    }
+}
+
+/// Runs one step. The page clears `events`, `hit` and `paid` after it has read them.
+@export("g_tick")
+pub fn g_tick(
+    mut g: Game, mut cars: [Car], mut peds: [Ped], nodes: [Node], ways: [Way],
+    walls: [Wall], starts: [u32], marks: [Mark], ix: f32, iz: f32, buttons: u32, dt: f32,
+) -> u32 {
+    step(mut g, mut cars, mut peds, nodes, ways, walls, starts, marks, Input { ix, iz, buttons, dt })
+    g.events
+}
+
+pub fn new_game(seed: u32) -> Game {
+    Game {
+        x: 0.0, z: 0.0, h: 0.0, speed: 0.0, in_car: 0, car: 0, hp: 100.0, money: 0.0, wanted: 0.0,
+        unseen: 0.0, bust: 0.0, state: PLAYING, state_t: 0.0, seed, time: 0.0, job: JOB_NONE,
+        job_from: 0, job_to: 0, job_t: 0.0, job_pay: 0.0, jobs_done: 0, events: 0, hit: 0.0, paid: 0.0,
+    }
+}
+
+/// Sizes of the shared structs in bytes, packed as Game, Car and Ped, so that the page can refuse
+/// a module it was not written for.
+@export("g_root")
+pub fn root() -> u32 {
+    let g = new_game(1)
+    let marks: [Mark; 1] = [Mark { x: 0.0, z: 0.0 }]
+    let starts: [u32; 1] = [0]
+    let cars: Vec<Car> = []
+    let peds: Vec<Ped> = []
+    let _ = g_tick(mut g, mut cars, mut peds, [], [], [], starts, marks, 0.0, 0.0, 0, 0.0)
+    (std.mem.size_of<Game>() * 65536 + std.mem.size_of<Car>() * 256 + std.mem.size_of<Ped>()).to_u32()
+}

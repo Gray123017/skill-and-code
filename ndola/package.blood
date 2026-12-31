@@ -1,0 +1,8 @@
+/// The simulation behind the Ndola driving game. It compiles to a WebAssembly module with no
+/// imports: the page owns all state and lends it to `g_tick` on every step.
+Package {
+    name: "ndola"
+    version: "0.1.0"
+    entry: "ndola.root"
+    ffi: Ffi { symbols: ["g_*"] }
+}

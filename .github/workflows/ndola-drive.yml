@@ -93,7 +93,7 @@ jobs:
         run: |
           $setup = Get-ChildItem *-setup.exe
           Start-Process $setup.FullName -ArgumentList '/S' -Wait
-          $dir = "$env:LOCALAPPDATA\Programs\ndola-drive"
+          $dir = "$env:LOCALAPPDATA\Programs\Ndola Drive"
           if (-not (Test-Path $dir)) { Get-ChildItem "$env:LOCALAPPDATA\Programs"; throw 'not installed' }
           $game = Start-Process "$dir\Ndola Drive.exe" -ArgumentList '--smoke-test' -PassThru -RedirectStandardOutput out.txt -RedirectStandardError err.txt
           $null = $game.Handle

@@ -56,7 +56,7 @@ Touch screens and gamepads work too.
 
 - `*.blood`: the simulation (car handling, traffic, people, police, jobs), in Blood, compiled to a WebAssembly module with no imports. `main_tests.blood` holds its tests.
 - `web/`: picture (Three.js), sound and controls. All surfaces, sounds and music are generated in code.
-- `web/map.json` and `web/city.bin`: roads, railway, 45 stops and the real outlines of 153,000 buildings, made by `tools/build_map.py` from the December 2026 release of [Overture Maps](https://overturemaps.org). `web/map.js` opens them, and `web/city.js` builds the city in squares around the player. The data has almost no building heights and seldom says which streets are gravel, so heights, colours, shop names, trees and the surface of most small streets are estimates.
+- `web/map.json` and `web/city.json`: roads, railway, 45 stops and the real outlines of 153,000 buildings, made by `tools/build_map.py` from the December 2026 release of [Overture Maps](https://overturemaps.org). `web/map.js` opens them, and `web/city.js` builds the city in squares around the player. The data has almost no building heights and seldom says which streets are gravel, so heights, colours, shop names, trees and the surface of most small streets are estimates.
 - `desktop/`: the Electron window and installers.
 
 ## Build
@@ -85,4 +85,4 @@ and Kali. A tag named `ndola-v*` publishes a release.
 
 Map data © OpenStreetMap contributors, Overture Maps Foundation, [ODbL](https://www.openstreetmap.org/copyright).
 Building outlines also from Google [Open Buildings](https://sites.research.google/gr/open-buildings/) and Microsoft ML Buildings.
-`web/map.json` and `web/city.bin` are under the ODbL too. [Three.js](https://threejs.org) is MIT and the Archivo typeface is OFL: see `web/vendor/`.
+`web/map.json` and `web/city.json` are under the ODbL too. [Three.js](https://threejs.org) is MIT and the Archivo typeface is OFL: see `web/vendor/`.

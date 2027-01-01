@@ -1,7 +1,7 @@
-// The city: map.json holds roads and places, city.bin holds buildings and trees by square.
+// The city: map.json holds roads and places, city.json holds buildings and trees by square.
 // Both are made by ../tools/build_map.py.
 //
-// city.bin: "NDL1", the side of a square in decimetres, the first square (x, z), how many squares (x, z),
+// city.json is one string, the base64 of these bytes: "NDL1", the side of a square in decimetres, the first square (x, z), how many squares (x, z),
 // then where each square starts, and one end. A square holds the number of buildings and trees, then
 //   a rectangle: flag, x, z (u16), width and depth (in 0.2 m), angle (in 1/256 of half a turn)
 //   another shape: flag with 64, number of corners, corners (i16)
@@ -22,15 +22,16 @@ export class Squares {
   * near(x, z, r) { const s = this.size, i1 = Math.floor((x + r) / s), j1 = Math.floor((z + r) / s); for (let i = Math.floor((x - r) / s); i <= i1; i++) for (let j = Math.floor((z - r) / s); j <= j1; j++) { const l = this.at(i, j); if (l) yield* l; } }
 }
 
-/** The map as the rest of the game uses it. `data` is map.json, `bytes` is city.bin. */
-export function openMap(data, bytes) {
+/** The map as the rest of the game uses it. `data` is map.json, `city` is city.json. */
+export function openMap(data, city) {
+  const text = atob(city), bytes = new Uint8Array(text.length); for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
   // Roads meet where they share a point.
   const index = new Map(), nodes = [], links = [];
   const node = (x, z) => { const k = (x + 100000) * 262144 + z + 100000; let i = index.get(k); if (i === undefined) { index.set(k, i = nodes.length / 2); nodes.push(x, z); } return i; };
   data.roads.forEach((r, id) => { let a = node(r.p[0], r.p[1]); for (let i = 2; i < r.p.length; i += 2) { const b = node(r.p[i], r.p[i + 1]); if (a !== b) links.push([a, b, r.w, r.o, id]); a = b; } });
 
-  const v = new DataView(bytes instanceof ArrayBuffer ? bytes : bytes.buffer, bytes.byteOffset ?? 0, bytes.byteLength);
-  if (v.getUint32(0, true) !== 0x314c444e) throw new Error('city.bin is not a city');
+  const v = new DataView(bytes.buffer);
+  if (v.getUint32(0, true) !== 0x314c444e) throw new Error('city.json is not a city');
   const side = v.getUint32(4, true), x0 = v.getInt32(8, true), z0 = v.getInt32(12, true), nx = v.getUint32(16, true), nz = v.getUint32(20, true);
 
   /** One square: { buildings: [[style, floors, x, z, x, z, ...]], trees: [x, z, ...] }, in decimetres. */

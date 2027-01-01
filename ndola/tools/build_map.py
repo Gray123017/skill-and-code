@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Turn open map data of Ndola into web/map.json (roads and places) and web/city.bin (buildings and trees).
+"""Turn open map data of Ndola into web/map.json (roads and places) and web/city.json (buildings and trees).
 
 usage: build_map.py DIR OUT_DIR      (needs pyarrow; made from Overture release 2026-12-16.0)
 
@@ -8,8 +8,9 @@ Roads come from OpenStreetMap; buildings from OpenStreetMap, Google Open Buildin
 Buildings. All are open data (ODbL). Nothing here comes from Google Maps itself, whose terms forbid it.
 
 Units are decimetres, x points east and z south, from the same origin as the first version of the game.
-city.bin is read by ../web/map.js, which describes it.
+city.json is read by ../web/map.js, which describes it.
 """
+import base64
 import collections
 import math
 import os
@@ -389,15 +390,13 @@ def main(folder, out):
         for i in range(nx):
             b, t = tiles.get((x0 + i, z0 + j), ([], []))
             blobs.append(struct.pack("<HH", len(b), len(t)) + b"".join(b) + b"".join(t))
-    with open(os.path.join(out, "city.bin"), "wb") as f:
-        f.write(struct.pack("<4sIiiII", b"NDL1", TILE, x0, z0, nx, nz))
-        at = 24 + 4 * (len(blobs) + 1)
-        for b in blobs:
-            f.write(struct.pack("<I", at))
-            at += len(b)
-        f.write(struct.pack("<I", at))
-        for b in blobs:
-            f.write(b)
+    starts = [24 + 4 * (len(blobs) + 1)]
+    for b in blobs:
+        starts.append(starts[-1] + len(b))
+    city = struct.pack("<4sIiiII", b"NDL1", TILE, x0, z0, nx, nz) + struct.pack(f"<{len(starts)}I", *starts) + b"".join(blobs)
+    # As text, because some hosts serve unknown binary files only as downloads.
+    with open(os.path.join(out, "city.json"), "w") as f:
+        json.dump(base64.b64encode(city).decode(), f)
     print(f"{len(roads)} roads ({sum('d' in r for r in roads)} gravel, {len(cut)} cut off), {len(segs)} links, {count} buildings ({dropped} dropped on roads), {sum(len(t[1]) for t in tiles.values())} trees, {len(marks)} stops")
 
 

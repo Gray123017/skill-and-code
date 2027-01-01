@@ -36,8 +36,8 @@ async function boot() {
   const lap = (name) => { times[name] = Math.round(performance.now() - began); };
   const saved = store.get();
   await progress(0.1, 'Loading the map');
-  const [mapBytes, cityBytes, wasm] = await Promise.all(['map.json', 'city.bin', 'sim.wasm'].map(fetchBytes));
-  const map = openMap(JSON.parse(new TextDecoder().decode(mapBytes)), cityBytes);
+  const [mapBytes, cityBytes, wasm] = await Promise.all(['map.json', 'city.json', 'sim.wasm'].map(fetchBytes));
+  const json = (b) => JSON.parse(new TextDecoder().decode(b)), map = openMap(json(mapBytes), json(cityBytes));
   const sim = await Sim.load(map, wasm), g = sim.game;
   lap('sim');
   await progress(0.35, 'Laying roads and raising buildings');

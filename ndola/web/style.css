@@ -13,6 +13,8 @@ button.quiet { background: rgba(255,255,255,.14); color: var(--paper); font-size
 #title { position: fixed; inset: 0; padding: clamp(20px, 5vw, 72px); display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start; background: linear-gradient(75deg, rgba(9,34,21,.94), rgba(9,34,21,.55) 48%, transparent 78%); }
 h1 { margin: 0; font-size: clamp(54px, 10vw, 148px); line-height: .86; font-weight: 900; font-stretch: 72%; letter-spacing: -.01em; }
 #title p { margin: 18px 0 24px; font-size: 19px; max-width: 34ch; }
+#title #maker { margin: 0 0 12px; font-size: 17px; font-weight: 700; color: #f39a3d; }
+#follow { display: flex; gap: 22px; margin-top: 16px; } #follow a { color: #fff; font-size: 16px; padding: 8px 0; text-underline-offset: 4px; }
 #play { font-size: 22px; min-height: 60px; padding: 0 54px; }
 #load { margin-top: 18px; width: min(340px, 100%); min-height: 34px; font-size: 14px; } #track { height: 4px; background: rgba(255,255,255,.2); margin-bottom: 8px; } #bar { height: 100%; width: 0; background: var(--copper); transition: width .3s; } .ready #track { visibility: hidden; }
 
@@ -54,3 +56,5 @@ kbd { font: 700 15px/1 Archivo, sans-serif; min-width: 32px; padding: 8px 9px; t
 @media (max-width: 1000px) { body:not(.touch) #nav { left: 22px; top: 104px; transform: none; max-width: 60vw; } #mapview { grid-template: auto 1fr auto / 1fr; padding: 10px 14px 28px; gap: 8px; } #places { flex-direction: row; } #maptop h2 { font-size: 24px; } #mapsay { font-size: 14px; } }
 @media (max-width: 620px) { #money { font-size: 30px; } #task { font-size: 15px; } #jobinfo { font-size: 14px; } }
 @media (prefers-reduced-motion: reduce) { #toast, #bar { transition: none; } #stars.fade i.on { animation: none; opacity: .5; } }
+/* A phone on its side: one row of links beside the buttons, smaller name, nothing cut off. */
+@media (max-height: 480px) { #title { padding: 14px 24px; justify-content: center; } #title h1 { font-size: 46px; } #title #maker { margin: 0 0 4px; font-size: 15px; } #title p { margin: 8px 0 12px; font-size: 16px; max-width: none; } #follow { margin-top: 6px; } }

@@ -27,10 +27,16 @@ On Linux, start it from the menu or with `ndola-drive`. It runs offline.
 | Shift | Run | |
 | Space | | Handbrake |
 | H, R | | Horn, radio station |
-| M | City map | City map |
-| T | Skip two hours | Skip two hours |
-| Esc | Pause, sound, picture quality | same |
-| F11 | Full screen | Full screen |
+| 1, 2 | | Answer your passenger |
+| Y | City map: click a place for directions | same |
+| T or Esc | Menu: main menu, exit, sound, picture | same |
+| K | All keys | same |
+| N | Skip two hours | same |
+| F11 | Full screen | same |
+
+Directions show the next turn, a line on the map and arrows on the road. They follow one-way streets
+and find a new way when you leave the route. A job gives directions by itself; a place you pick on the
+map comes first until you reach it or clear it.
 
 Touch screens and gamepads work too.
 
@@ -50,6 +56,7 @@ cd ndola
 blood test
 blood build ndola.root --emit cdylib --target wasm32-unknown-unknown -o web/sim.wasm
 node tools/soak.mjs                       # plays the simulation on the real map
+node --test tools/route_test.mjs tools/stops_test.mjs          # directions, passengers and the key guide
 
 python3 -m http.server -d web 8000        # play at http://localhost:8000
 

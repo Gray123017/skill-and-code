@@ -30,6 +30,7 @@ jobs:
           blood test
           blood build ndola.root --emit cdylib --target wasm32-unknown-unknown -o web/sim.wasm
           node tools/soak.mjs
+          node --test tools/route_test.mjs tools/stops_test.mjs
       - uses: actions/upload-artifact@v4
         with: { name: web, path: ndola/web }
 

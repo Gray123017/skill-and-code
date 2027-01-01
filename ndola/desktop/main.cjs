@@ -43,6 +43,10 @@ async function smokeTest(win) {
     while (!(await run('!!globalThis.ndola').catch(() => false))) { if (Date.now() > end) throw new Error(await run('document.getElementById("loading")?.textContent')); await new Promise((r) => setTimeout(r, 500)); }
     await run('document.getElementById("play").click()'); await new Promise((r) => setTimeout(r, 4000));
     const state = await run('({ playing: ndola.playing, time: ndola.sim.game.time, sound: ndola.sound.ready })');
-    console.log('smoke test', JSON.stringify(state)); app.exit(state.playing && state.time > 1 && state.sound ? 0 : 1);
+    console.log('smoke test', JSON.stringify(state)); if (!(state.playing && state.time > 1 && state.sound)) return app.exit(1);
+    // The game's own exit button has to close the window, which ends the app.
+    const closed = new Promise((done) => win.once('closed', () => done(true)));
+    run('document.getElementById("exit").click()').catch(() => {});
+    if (await Promise.race([closed, new Promise((done) => setTimeout(done, 8000))])) console.log('exit button works'); else throw new Error('the exit button did not close the game');
   } catch (e) { console.error('smoke test failed:', e.message); app.exit(1); }
 }

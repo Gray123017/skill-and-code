@@ -1,5 +1,6 @@
 // The bridge to the Blood simulation: owns the shared memory and reads the structs in
 // ../types.blood. Field order here must match that file.
+import { placeStops } from './stops.js';
 const GAME = ['x', 'z', 'h', 'speed', 'in_car', 'car', 'hp', 'money', 'wanted', 'unseen', 'bust', 'state', 'state_t',
   'seed', 'time', 'job', 'job_from', 'job_to', 'job_t', 'job_pay', 'jobs_done', 'events', 'hit', 'paid'];
 const GAME_INTS = new Set(['in_car', 'car', 'state', 'seed', 'job', 'job_from', 'job_to', 'jobs_done', 'events']);
@@ -44,6 +45,9 @@ export class Sim {
         this.walls.push([b[i] / 10, b[i + 1] / 10, b[j] / 10, b[j + 1] / 10, height]);
       }
     }
+    // Cars cannot drive through the back of a passenger shelter.
+    this.stops = placeStops(map);
+    for (const s of this.stops) { const bx = s.x - Math.sin(s.h) * 0.75, bz = s.z - Math.cos(s.h) * 0.75, lx = Math.cos(s.h) * 1.9, lz = -Math.sin(s.h) * 1.9; this.walls.push([bx - lx, bz - lz, bx + lx, bz + lz, 0]); }
     // The edge of the city.
     const ex = map.size[0] / 10 + 12, ez = map.size[1] / 10 + 12;
     this.walls.push([-ex, -ez, ex, -ez, 0], [ex, -ez, ex, ez, 0], [ex, ez, -ex, ez, 0], [-ex, ez, -ex, -ez, 0]);

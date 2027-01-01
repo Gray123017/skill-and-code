@@ -1,10 +1,12 @@
-// The map, street names and messages.
+// The map, directions, street names and messages.
+import { Route } from './route.js';
+
 const M = 0.1, ROAD = ['#f1b84b', '#e8dcc0', '#d8d2c4', '#b9b6ad', '#a9a79f'];
 
 export class Hud {
   constructor(map, sim) {
     this.map = map; this.sim = sim; this.$ = (id) => document.getElementById(id); this.big = false; this.said = 0;
-    this.hw = map.size[0] * M; this.hh = map.size[1] * M; this.k = 1.25;
+    this.hw = map.size[0] * M; this.hh = map.size[1] * M; this.k = 1.25; this.route = new Route(map); this.picked = null; this.hinted = -1; this.hintLeft = 0;
     const c = this.sheet = document.createElement('canvas'); c.width = this.hw * 2 * this.k; c.height = this.hh * 2 * this.k;
     const g = c.getContext('2d'); g.fillStyle = '#33412f'; g.fillRect(0, 0, c.width, c.height); g.scale(this.k, this.k); g.translate(this.hw, this.hh);
     const path = (p, from = 0) => { g.beginPath(); for (let i = from; i < p.length; i += 2) g[i === from ? 'moveTo' : 'lineTo'](p[i] * M, p[i + 1] * M); };
@@ -25,6 +27,44 @@ export class Hud {
 
   target() { const { job, job_from, job_to } = this.sim.game; return job === 1 ? this.map.marks[job_from] : job === 2 ? this.map.marks[job_to] : null; }
 
+  /** Where directions lead: a place picked on the map, or else the job when the player is driving. */
+  goal() { if (this.picked) return this.picked; const m = this.target(); return m && this.sim.game.in_car ? { x: m.rx * M, z: m.rz * M, name: m.n } : null; }
+
+  /** Picks the landmark or the spot on a road nearest to (x, z). */
+  pick(x, z, within = 0) {
+    let mark = null, d = within; for (const m of this.map.marks) { const e = Math.min(Math.hypot(m.x * M - x, m.z * M - z), Math.hypot(m.rx * M - x, m.rz * M - z)); if (e < d) { d = e; mark = m; } }
+    if (mark) this.picked = { x: mark.rx * M, z: mark.rz * M, name: mark.n }; else { const p = this.route.snap(x, z); this.picked = { x: p.x, z: p.z, name: p.street || 'the place you picked' }; }
+  }
+
+  /** Map position of a click on the big map. */
+  spot(e) { const c = this.$('bigmap'), r = c.getBoundingClientRect(), zoom = Math.min(r.width / (this.hw * 2), r.height / (this.hh * 2)); return { x: (e.clientX - r.left - r.width / 2) / zoom, z: (e.clientY - r.top - r.height / 2) / zoom, px: 1 / zoom }; }
+
+  guide(dt) {
+    const g = this.sim.game, goal = this.goal(), nav = this.$('nav');
+    if (this.picked && Math.hypot(this.picked.x - g.x, this.picked.z - g.z) < 12) { this.say('You have arrived', this.picked.name, 3); this.picked = null; }
+    if (!goal) { this.route.clear(); nav.hidden = true; return; }
+    this.route.update(g.x, g.z, g.h, goal, dt); const n = this.route.next(), d = n.distance, on = n.street ? ` onto ${n.street}` : ''; nav.hidden = false;
+    this.text('way', n.kind === 'left' ? `Turn left${on}` : n.kind === 'right' ? `Turn right${on}` : n.kind === 'uturn' ? 'Turn round' : d < 60 ? `${goal.name} is just ahead` : `Straight on to ${goal.name}`);
+    this.text('far', n.kind === 'uturn' && !d ? 'You are going the wrong way' : d < 15 ? 'Now' : d < 1000 ? `in ${Math.round(d / 10) * 10} m` : `in ${(d / 1000).toFixed(1)} km`);
+    if (this.arrow !== n.kind) { this.arrow = n.kind; this.sign(n.kind); }
+  }
+
+  sign(kind) {
+    const g = this.$('turn').getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, 112, 112); g.translate(56, 56); if (kind === 'right') g.scale(-1, 1);
+    g.strokeStyle = g.fillStyle = '#fff'; g.lineWidth = 13; g.lineJoin = 'round'; g.beginPath(); const head = (x, y, a) => { g.save(); g.translate(x, y); g.rotate(a); g.beginPath(); g.moveTo(0, -24); g.lineTo(21, 4); g.lineTo(-21, 4); g.fill(); g.restore(); };
+    if (kind === 'arrive') { g.moveTo(0, 44); g.lineTo(0, -16); g.stroke(); head(0, -18, 0); } else if (kind === 'uturn') { g.moveTo(24, 42); g.lineTo(24, -8); g.arc(2, -8, 22, 0, Math.PI, true); g.lineTo(-20, 12); g.stroke(); head(-20, 14, Math.PI); } else { g.moveTo(22, 44); g.lineTo(22, 0); g.quadraticCurveTo(22, -14, 8, -14); g.lineTo(-16, -14); g.stroke(); head(-18, -14, -Math.PI / 2); }
+  }
+
+  hint(dt) {
+    const car = this.sim.game.in_car; if (this.hinted !== car) { this.hinted = car; this.hintLeft = 20; this.$('hint').innerHTML = (car ? [['F', 'Get out'], ['Space', 'Handbrake'], ['R', 'Radio'], ['Y', 'Map'], ['T', 'Menu'], ['K', 'All keys']] : [['F', 'Get in a car'], ['Shift', 'Run'], ['Y', 'Map'], ['T', 'Menu'], ['K', 'All keys']]).map(([k, t]) => `<span><b>${k}</b> ${t}</span>`).join(''); }
+    this.hintLeft -= dt; this.$('hint').classList.toggle('off', this.hintLeft <= 0);
+  }
+
+  talk(p, answer) {
+    const l = this.sim.game.in_car || !p.aboard ? p.line : null; this.$('talk').hidden = !l; if (!l || this.spoken === l.id) return; this.spoken = l.id;
+    this.text('who', p.name); this.text('words', l.text); this.$('answers').replaceChildren(...(l.answers ?? []).map(([t], i) => { const b = document.createElement('button'), k = document.createElement('kbd'); k.textContent = i + 1; b.append(k, t); b.onclick = () => answer(i); return b; })); return l.text;
+  }
+
   say(text, sub = '', seconds = 4) { this.$('say').textContent = text; this.$('saysub').textContent = sub; this.$('toast').classList.add('on'); this.said = seconds; }
 
   text(id, value) { const e = this.$(id); if (e.textContent !== value) e.textContent = value; }
@@ -38,7 +78,7 @@ export class Hud {
     this.text('street', this.street(g.x, g.z) || 'Ndola'); const stars = Math.floor(g.wanted); if (this.stars !== stars) { this.stars = stars; [...this.$('stars').children].forEach((s, i) => s.classList.toggle('on', i < stars)); }
     this.$('stars').classList.toggle('fade', stars > 0 && g.unseen > 1.5);
     if (goal) { const d = Math.round(Math.hypot(goal.rx * M - g.x, goal.rz * M - g.z) / 10) * 10; this.text('job', g.job === 1 ? `Pick up a passenger at ${goal.n}` : `Take your passenger to ${goal.n}`); this.text('jobinfo', g.job === 1 ? `${d} m${g.in_car ? '' : ' · find a car first'}` : `${d} m · ${Math.max(0, Math.ceil(g.job_t))} s · fare K${Math.round(g.job_pay)}`); this.$('jobinfo').classList.toggle('late', g.job === 2 && g.job_t < 15); }
-    this.draw(this.$('mini'), yaw, false); if (this.big) this.draw(this.$('bigmap'), 0, true);
+    this.guide(dt); this.hint(dt); this.draw(this.$('mini'), yaw, false);
   }
 
   draw(c, yaw, big) {
@@ -47,11 +87,12 @@ export class Hud {
     const zoom = big ? Math.min(w / (this.hw * 2), h / (this.hh * 2)) : w / 300, turn = big ? 0 : yaw + Math.PI, cx = big ? 0 : game.x, cz = big ? 0 : game.z;
     g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#33412f'; g.fillRect(0, 0, w, h); g.translate(w / 2, h / 2); g.rotate(turn); g.scale(zoom, zoom); g.translate(-cx, -cz);
     g.imageSmoothingQuality = 'high'; g.drawImage(this.sheet, -this.hw, -this.hh, this.hw * 2, this.hh * 2);
-    const px = 1 / zoom * dpr, dot = (x, z, r, fill) => { g.beginPath(); g.arc(x, z, r * px, 0, 7); g.fillStyle = fill; g.fill(); g.lineWidth = 1.5 * px; g.strokeStyle = '#111'; g.stroke(); };
+    const px = 1 / zoom * dpr, r = this.route; if (r.goal) { g.lineCap = g.lineJoin = 'round'; for (const [width, color] of [[7.5, '#062a45'], [4.5, '#3db2ff']]) { g.beginPath(); const p = r.spot(r.s); g.moveTo(p.x, p.z); for (const q of r.points) if (q.s > r.s) g.lineTo(q.x, q.z); g.lineWidth = width * px; g.strokeStyle = color; g.stroke(); } }
+    const dot = (x, z, r, fill) => { g.beginPath(); g.arc(x, z, r * px, 0, 7); g.fillStyle = fill; g.fill(); g.lineWidth = 1.5 * px; g.strokeStyle = '#111'; g.stroke(); };
     for (let i = 0; i < 46; i++) if (this.sim.car(i, 9) === 3) dot(this.sim.car(i, 0), this.sim.car(i, 1), 4.5, Math.floor(performance.now() / 180) % 2 ? '#ff4b3a' : '#4b86ff');
-    if (big) { g.font = `600 ${11 * px}px "Archivo", sans-serif`; g.textAlign = 'center'; for (const m of this.map.marks) { dot(m.x * M, m.z * M, 3, '#e9e4d6'); g.lineWidth = 3 * px; g.strokeStyle = '#1b211a'; g.fillStyle = '#fff'; g.strokeText(m.n, m.x * M, m.z * M - 7 * px); g.fillText(m.n, m.x * M, m.z * M - 7 * px); } }
-    const goal = this.target();
-    if (goal) { let x = goal.rx * M, z = goal.rz * M; if (!big) { const d = Math.hypot(x - cx, z - cz), max = 134; if (d > max) { x = cx + (x - cx) / d * max; z = cz + (z - cz) / d * max; } } dot(x, z, big ? 7 : 6, '#ff9d2e'); }
+    if (big) { g.font = `600 ${11 * px}px "Archivo", sans-serif`; g.textAlign = 'center'; const taken = [], chosen = this.picked?.name; for (const m of [...this.map.marks].sort((a, b) => (b.n === chosen) - (a.n === chosen))) { const x = m.x * M, z = m.z * M, half = g.measureText(m.n).width / 2 + 3 * px, box = [x - half, z - 18 * px, x + half, z - 4 * px]; dot(x, z, 3, '#e9e4d6'); if (taken.some((t) => box[0] < t[2] && box[2] > t[0] && box[1] < t[3] && box[3] > t[1])) continue; taken.push(box); g.lineWidth = 3 * px; g.strokeStyle = '#1b211a'; g.fillStyle = '#fff'; g.strokeText(m.n, x, z - 7 * px); g.fillText(m.n, x, z - 7 * px); } }
+    const pin = (p, fill) => { let { x, z } = p; if (!big) { const d = Math.hypot(x - cx, z - cz), max = 134; if (d > max) { x = cx + (x - cx) / d * max; z = cz + (z - cz) / d * max; } } dot(x, z, big ? 7 : 6, fill); };
+    const job = this.target(); if (job) pin({ x: job.rx * M, z: job.rz * M }, '#ff9d2e'); if (this.picked) pin(this.picked, '#3db2ff');
     g.save(); g.translate(game.x, game.z); g.rotate(-game.h + Math.PI); g.scale(px, px); g.beginPath(); g.moveTo(0, -9); g.lineTo(6.5, 7); g.lineTo(0, 3.5); g.lineTo(-6.5, 7); g.closePath(); g.fillStyle = '#fff'; g.strokeStyle = '#111'; g.lineWidth = 1.5; g.fill(); g.stroke(); g.restore();
   }
 }

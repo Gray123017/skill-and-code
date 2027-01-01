@@ -57,6 +57,11 @@ export class Sound {
     g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(vol, at + 0.006); g.gain.exponentialRampToValueAtTime(0.0001, at + len); o.connect(g).connect(to); o.start(at); o.stop(at + len + 0.05);
   }
 
+  /** A passenger's voice: one short sung sound per syllable, at a pitch of their own. */
+  talk(words, name) {
+    if (!this.ready) return; const base = 120 + [...name].reduce((n, c) => n + c.charCodeAt(0), 0) % 110; let t = this.ctx.currentTime + 0.05;
+    for (const word of words.split(' ')) { for (const v of word.toLowerCase().match(/[aeiouy]+/g) ?? ['a']) { const hz = base * (0.9 + Math.random() * 0.25), vowel = { a: 800, e: 560, i: 340, o: 500, u: 360 }[v[0]] ?? 400; this.tone('triangle', hz, t, 0.11, 0.3, this.fx, hz * 0.93); this.tone('sine', Math.round(vowel / hz) * hz, t, 0.09, 0.12); t += 0.115; } t += /[.,!?]$/.test(word) ? 0.2 : 0.035; }
+  }
   burst(type, hz, q, at, len, vol, to = this.fx) {
     const c = this.ctx, s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(); s.buffer = this.noise; f.type = type; f.frequency.value = hz; f.Q.value = q; g.gain.setValueAtTime(vol, at); g.gain.exponentialRampToValueAtTime(0.0001, at + len); s.connect(f).connect(g).connect(to); s.start(at, Math.random()); s.stop(at + len + 0.02);
   }

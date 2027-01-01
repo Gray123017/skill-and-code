@@ -14,13 +14,10 @@
 
 <section id="title">
   <h1>Ndola Drive</h1>
-  <p>Real streets, 3,491 buildings, one city to drive.</p>
+  <p id="lead">Real streets, 3,491 buildings, one city to drive.</p>
   <button id="play" disabled>Play</button>
+  <div class="row"><button id="titlekeys" class="quiet">All keys</button><button id="titleexit" class="quiet">Exit game</button></div>
   <div id="load"><div id="track"><div id="bar"></div></div><span id="loading">Loading</span></div>
-  <dl>
-    <div><dt>W A S D</dt><dd>Walk or drive</dd></div><div><dt>Mouse</dt><dd>Look around</dd></div><div><dt>F</dt><dd>Get in or out</dd></div><div><dt>Space</dt><dd>Handbrake</dd></div>
-    <div><dt>Shift</dt><dd>Run</dd></div><div><dt>H</dt><dd>Horn</dd></div><div><dt>R</dt><dd>Radio</dd></div><div><dt>M</dt><dd>City map</dd></div>
-  </dl>
 </section>
 
 <div id="hud">
@@ -29,6 +26,9 @@
   <div id="corner"><canvas id="mini" aria-label="Map around you"></canvas><div class="gauge" title="Health"><div id="health"></div></div><div class="gauge car" id="carbar" title="Car" hidden><div id="carhp"></div></div></div>
   <div id="place"><span id="radio"></span><b id="street">Ndola</b></div>
   <div id="speedo" hidden><b id="speed">0</b> km/h</div>
+  <div id="nav" hidden><canvas id="turn" width="112" height="112" aria-hidden="true"></canvas><div><b id="way"></b><span id="far"></span></div></div>
+  <div id="talk" hidden><b id="who"></b><span id="words"></span><div id="answers"></div></div>
+  <div id="hint"></div>
   <div id="toast" role="status"><b id="say"></b><span id="saysub"></span></div>
 </div>
 
@@ -37,16 +37,25 @@
   <button id="tgas">Go</button><button id="tbrake">Brake</button><button id="thand">Slide</button><button id="tdoor">Door</button><button id="thorn">Horn</button><button id="tradio">Radio</button><button id="tmap">Map</button><button id="tpause">Pause</button>
 </div>
 
-<div id="mapview" hidden><canvas id="bigmap" aria-label="Map of the city"></canvas></div>
+<section id="mapview" hidden>
+  <div id="maptop"><h2>Where to?</h2><span id="mapsay"></span><button id="mapclear" class="quiet">Clear destination</button><button id="mapclose">Back to game</button></div>
+  <canvas id="bigmap" aria-label="Map of the city. Click a place to get directions."></canvas>
+  <div id="places" aria-label="Places"></div>
+</section>
 
 <section id="pause" hidden>
-  <h2>Paused</h2>
+  <h2>Menu</h2>
   <button id="resume">Resume</button>
   <label>Sound <input id="volume" type="range" min="0" max="1" step="0.05"></label>
   <label>Radio <input id="music" type="range" min="0" max="1" step="0.05"></label>
   <label>Picture <select id="quality"><option value="auto">Automatic</option><option value="3">Ultra</option><option value="2">High</option><option value="1">Medium</option><option value="0">Low</option></select></label>
-  <p>T skips two hours ahead.</p>
-  <div><button id="full" class="quiet">Full screen</button><button id="reset" class="quiet">Reset money</button></div>
+  <div><button id="keys" class="quiet">All keys</button><button id="full" class="quiet">Full screen</button><button id="reset" class="quiet">Reset money</button></div>
+  <div id="leave"><button id="tomenu" class="quiet">Main menu</button><button id="exit" class="quiet">Exit game</button></div>
+</section>
+
+<section id="guide" role="dialog" aria-label="All keys" hidden>
+  <div id="guidetop"><h2>All keys</h2><button id="guideclose">Close</button></div>
+  <div id="guidelist"></div>
 </section>
 
 <a id="credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">Map data © OpenStreetMap contributors</a>

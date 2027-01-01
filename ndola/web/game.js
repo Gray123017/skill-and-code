@@ -10,6 +10,8 @@ import { Cars, People } from './actors.js';
 import { Heaven } from './sky.js';
 import { Sound, STATIONS } from './sound.js';
 import { Hud } from './hud.js';
+import { Passenger } from './passenger.js';
+import { drawGuide } from './guide.js';
 
 const $ = (id) => document.getElementById(id);
 const clamp = THREE.MathUtils.clamp;
@@ -43,10 +45,15 @@ async function boot() {
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(62, 1, 0.25, 7000), heaven = new Heaven(scene, renderer), city = buildCity(map, scene);
   await progress(0.7, 'Filling the streets');
   lap('city');
-  const cars = new Cars(scene, city.glow), people = new People(scene), sound = new Sound(), hud = new Hud(map, sim);
+  const cars = new Cars(scene, city.glow), people = new People(scene), sound = new Sound(), hud = new Hud(map, sim), rider = new Passenger(STATIONS.slice(0, 3));
   lap('actors');
   const lamp = new THREE.SpotLight(0xfff0d2, 0, 75, 0.52, 0.8, 0.8); scene.add(lamp, lamp.target);
-  const beacon = new THREE.Mesh(new THREE.CylinderGeometry(4.5, 4.5, 16, 40, 1, true).translate(0, 8, 0), new THREE.ShaderMaterial({ transparent: true, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { t: { value: 0 } }, vertexShader: 'varying float y; void main(){ y = position.y / 16.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }', fragmentShader: 'uniform float t; varying float y; void main(){ float a = pow(1.0 - y, 2.2) * (0.55 + 0.25 * sin(y * 26.0 - t * 4.0)); gl_FragColor = vec4(vec3(1.0, 0.52, 0.12) * a, a); }' })); beacon.renderOrder = 5; scene.add(beacon);
+  const beacon = new THREE.Mesh(new THREE.CylinderGeometry(4.5, 4.5, 16, 40, 1, true).translate(0, 8, 0), new THREE.ShaderMaterial({ transparent: true, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { t: { value: 0 }, c: { value: new THREE.Color(1, 0.52, 0.12) } }, vertexShader: 'varying float y; void main(){ y = position.y / 16.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }', fragmentShader: 'uniform float t; uniform vec3 c; varying float y; void main(){ float a = pow(1.0 - y, 2.2) * (0.55 + 0.25 * sin(y * 26.0 - t * 4.0)); gl_FragColor = vec4(c * a, a); }' })); beacon.renderOrder = 5; scene.add(beacon);
+  const beacon2 = new THREE.Mesh(beacon.geometry, beacon.material.clone()); beacon2.material.uniforms.c.value.setRGB(0.1, 0.5, 1); beacon2.renderOrder = 5; scene.add(beacon2);
+  // Arrows on the road that show the way. They lie on the ground like the road: see city.js.
+  const arrowShape = new THREE.Shape([[0, 3.2], [1.3, 0.2], [1.3, -2.2], [0, 0.8], [-1.3, -2.2], [-1.3, 0.2]].map(([x, y]) => new THREE.Vector2(x, y)));
+  const arrows = new THREE.InstancedMesh(new THREE.ShapeGeometry(arrowShape).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x35b0ff, side: THREE.DoubleSide, depthWrite: false, depthFunc: THREE.AlwaysDepth }), 16); arrows.frustumCulled = false; arrows.renderOrder = -9; arrows.count = 0; scene.add(arrows); const place = new THREE.Object3D();
+  const showWay = () => { const list = hud.route.goal ? hud.route.arrows(130, 11) : []; arrows.count = Math.min(16, list.length); for (let i = 0; i < arrows.count; i++) { place.position.set(list[i].x, 0.02, list[i].z); place.rotation.y = list[i].h; place.updateMatrix(); arrows.setMatrixAt(i, place.matrix); } arrows.instanceMatrix.needsUpdate = true; };
 
   // Picture quality. Automatic mode follows the frame rate.
   const pipe = {}; let level = saved.quality ?? 2, auto = saved.quality === undefined;
@@ -74,14 +81,28 @@ async function boot() {
   sim.setCar(45 - 13, { x: near.x + lx * side, z: near.z + lz * side, h: near.h, hp: 100, kind: 4, paint: 0, mode: MODE.PARKED });
 
   // Controls: keyboard, mouse, touch and gamepad.
-  const keys = new Set(), touch = { x: 0, y: 0, gas: 0, brake: 0, hand: 0, run: 0 }; let enter = false, playing = false, paused = false, yaw = near.h, pitch = 0.2, looked = 0, horn = false, hour = 16.4, throttle = 0;
+  const keys = new Set(), touch = { x: 0, y: 0, gas: 0, brake: 0, hand: 0, run: 0 }; let enter = false, playing = false, started = false, paused = false, guiding = false, crash = 0, yaw = near.h, pitch = 0.2, looked = 0, horn = false, hour = 16.4, throttle = 0;
   const pad = { x: 0, y: 0, gas: 0, brake: 0, hand: 0, run: 0, last: [] };
   const radio = () => { sound.station = (sound.station + 1) % 4; if (g.in_car) hud.say(STATIONS[sound.station], '', 2); save(); };
-  const pause = (on) => { if (!playing) return; paused = on; $('pause').hidden = !on; document.body.classList.toggle('paused', on); keys.clear(); if (on) { document.exitPointerLock?.(); save(); $('resume').focus(); } };
-  const bigmap = () => { hud.big = !hud.big; $('mapview').hidden = !hud.big; };
-  const action = { KeyF: () => { enter = true; }, Enter: () => { enter = true; }, KeyR: radio, KeyM: bigmap, KeyT: () => { hour = (hour + 2) % 24; }, Escape: () => (hud.big ? bigmap() : pause(!paused)), KeyP: () => pause(!paused) };
-  addEventListener('keydown', (e) => { if (!playing || /^(INPUT|SELECT)$/.test(e.target.tagName) && e.code !== 'Escape') return; if (paused && e.code !== 'Escape' && e.code !== 'KeyP') return; if (/^(Arrow|Space|Tab)/.test(e.code) || (e.code === 'Enter' && !paused)) e.preventDefault(); if (!e.repeat) action[e.code]?.(); keys.add(e.code); });
-  addEventListener('keyup', (e) => keys.delete(e.code)); addEventListener('blur', () => { keys.clear(); if (playing && !paused) pause(true); }); addEventListener('pagehide', save);
+  const free = () => { keys.clear(); horn = false; document.exitPointerLock?.(); };
+  const pause = (on) => { if (!playing) return; if (on && hud.big) bigmap(); paused = on; $('pause').hidden = !on; document.body.classList.toggle('paused', on); free(); if (on) { save(); $('resume').focus(); } else view.focus(); };
+  const guide = (on) => { guiding = on; $('guide').hidden = !on; free(); if (on) $('guideclose').focus(); else (playing ? (paused ? $('resume') : view) : $('play')).focus(); };
+  // The city waits while the map is open, so there is time to choose.
+  const bigmap = () => { if (!playing) return; hud.big = !hud.big; $('mapview').hidden = !hud.big; free(); if (hud.big) { showMap(); $('mapclose').focus(); } else view.focus(); };
+  const showMap = () => { hud.route.clear(); const goal = hud.goal(); if (goal) hud.route.update(g.x, g.z, g.h, goal); hud.draw($('bigmap'), 0, true); $('mapsay').textContent = hud.picked ? `Directions to ${hud.picked.name}, ${Math.round(hud.route.length / 10) * 10} m by road` : 'Click anywhere on the map, or choose a place.'; $('mapclear').hidden = !hud.picked; [...$('places').children].forEach((b) => b.classList.toggle('on', b.textContent === hud.picked?.name)); };
+  const mainMenu = (text) => { pause(false); save(); free(); playing = false; document.body.classList.remove('playing'); $('title').hidden = false; $('play').textContent = 'Continue'; $('lead').textContent = text ?? 'Your game is waiting where you left it.'; $('play').focus(); };
+  const exit = () => { save(); if (location.protocol === 'ndola:') window.close(); else mainMenu('Your money is saved. You can close this tab now.'); };
+  const reply = (i) => { if (rider.aboard && g.in_car) rider.answer(i); };
+  const action = { KeyF: () => { enter = true; }, Enter: () => { enter = true; }, KeyR: radio, KeyY: bigmap, KeyN: () => { hour = (hour + 2) % 24; }, KeyT: () => pause(!paused), Escape: () => (hud.big ? bigmap() : pause(!paused)), KeyP: () => pause(!paused), KeyK: () => guide(true), Digit1: () => reply(0), Digit2: () => reply(1) };
+  const MENU_KEYS = ['Escape', 'KeyP', 'KeyT', 'KeyK'];
+  addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    if (guiding) { if (['Escape', 'KeyK'].includes(e.code)) guide(false); return; }
+    if (!playing) { if (e.code === 'KeyK' && document.body.classList.contains('ready')) guide(true); return; }
+    if (/^(INPUT|SELECT)$/.test(e.target.tagName) && e.code !== 'Escape') return; if (paused && !MENU_KEYS.includes(e.code)) return; if (hud.big && !MENU_KEYS.includes(e.code) && e.code !== 'KeyY') return;
+    if (/^(Arrow|Space|Tab|Enter)/.test(e.code)) e.preventDefault(); if (!e.repeat) action[e.code]?.(); keys.add(e.code);
+  });
+  addEventListener('keyup', (e) => keys.delete(e.code)); addEventListener('blur', () => { keys.clear(); if (playing && !paused && !guiding) pause(true); }); addEventListener('pagehide', save);
   const look = (dx, dy) => { yaw = turn(0, yaw - dx * 0.0032); pitch = clamp(pitch + dy * 0.0024, -0.12, 1.1); looked = 2.2; };
   const view = $('view'); let drag = null;
   view.addEventListener('pointerdown', (e) => { if (!playing || paused) return; if (e.pointerType === 'mouse') { try { view.requestPointerLock?.()?.catch?.(() => {}); } catch { /* Dragging still works. */ } } drag = { id: e.pointerId, x: e.clientX, y: e.clientY }; view.setPointerCapture(e.pointerId); });
@@ -93,14 +114,17 @@ async function boot() {
   const hold = (id, on, off = () => {}) => { const b = $(id); b.addEventListener('pointerdown', (e) => { e.preventDefault(); b.setPointerCapture(e.pointerId); on(); }); for (const n of ['pointerup', 'pointercancel']) b.addEventListener(n, off); };
   hold('tgas', () => { touch.gas = touch.run = 1; }, () => { touch.gas = touch.run = 0; }); hold('tbrake', () => { touch.brake = 1; }, () => { touch.brake = 0; }); hold('thand', () => { touch.hand = 1; }, () => { touch.hand = 0; }); hold('tdoor', () => { enter = true; }); hold('thorn', () => { horn = true; }, () => { horn = false; }); hold('tradio', radio); hold('tmap', bigmap); hold('tpause', () => pause(true));
   if (matchMedia('(pointer: coarse)').matches) document.body.classList.add('touch');
-  $('mapview').onclick = bigmap; $('resume').onclick = () => pause(false); $('full').onclick = () => { (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.())?.catch?.(() => {}); };
+  $('mapclose').onclick = bigmap; $('mapclear').onclick = () => { hud.picked = null; showMap(); }; $('bigmap').onclick = (e) => { const p = hud.spot(e); hud.pick(p.x, p.z, 16 * p.px); showMap(); };
+  $('places').append(...[...map.marks].sort((a, b) => a.n.localeCompare(b.n)).map((m) => { const b = document.createElement('button'); b.textContent = m.n; b.onclick = () => { hud.picked = { x: m.rx / 10, z: m.rz / 10, name: m.n }; showMap(); }; return b; })); addEventListener('resize', () => { if (hud.big) showMap(); });
+  drawGuide($('guidelist')); $('guideclose').onclick = () => guide(false); for (const id of ['keys', 'titlekeys']) $(id).onclick = () => guide(true); $('tomenu').onclick = () => mainMenu(); for (const id of ['exit', 'titleexit']) $(id).onclick = exit;
+  $('resume').onclick = () => pause(false); $('full').onclick = () => { (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.())?.catch?.(() => {}); };
   $('reset').onclick = () => { g.money = 0; g.jobs_done = 0; save(); pause(false); hud.say('New start', 'Your money is back to K0'); };
 
   function readPad(dt) {
     const p = navigator.getGamepads?.().find((q) => q?.connected); if (!p) { Object.assign(pad, { x: 0, y: 0, gas: 0, brake: 0, hand: 0, run: 0 }); return; }
     const dead = (v) => (Math.abs(v) < 0.14 ? 0 : v), b = (i) => p.buttons[i]?.value ?? 0, hit = (i) => b(i) > 0.5 && !pad.last[i];
     Object.assign(pad, { x: dead(p.axes[0] ?? 0), y: -dead(p.axes[1] ?? 0), gas: b(7), brake: b(6), hand: b(0), run: b(0) }); const rx = dead(p.axes[2] ?? 0), ry = dead(p.axes[3] ?? 0); if (rx || ry) look(rx * dt * 900, ry * dt * 700);
-    if (hit(3)) enter = true; if (hit(9)) pause(!paused); if (hit(8)) bigmap(); if (hit(15)) radio(); pad.last = p.buttons.map((q) => q.value > 0.5);
+    if (hit(3)) enter = true; if (hit(12)) reply(0); if (hit(13)) reply(1); if (hit(9)) guiding ? guide(false) : pause(!paused); if (hit(8)) bigmap(); if (hit(15)) radio(); pad.last = p.buttons.map((q) => q.value > 0.5);
   }
 
   const key = (...k) => (k.some((c) => keys.has(c)) ? 1 : 0);
@@ -113,10 +137,11 @@ async function boot() {
 
   function onEvents(e) {
     sound.events(e, g);
-    if (e & EV.CRASH) shake = Math.min(1, shake + g.hit * 0.03);
+    if (e & EV.CRASH) crash = Math.max(crash, g.hit); if (e & EV.CRASH) shake = Math.min(1, shake + g.hit * 0.03);
     if (e & EV.ENTER) hud.say(STATIONS[sound.station], 'R changes the station', 3);
-    if (e & EV.PICKUP) hud.say('Passenger on board', `Get to ${map.marks[g.job_to].n} before the time runs out`);
-    if (e & EV.PAID) { hud.say(`+K${Math.round(g.paid)}`, 'Fare and tip paid'); save(); }
+    if (e & EV.PICKUP) hud.say('Passenger on board', `Get to ${map.marks[g.job_to].n} before the time runs out`); if (e & EV.PICKUP) rider.board(map.marks[g.job_to].n, sound.station);
+    if (e & EV.PAID) { const extra = rider.arrive(g.paid); g.money += extra; hud.say(`+K${Math.round(g.paid) + extra}`, extra ? `${rider.name} enjoyed the ride and added K${extra}` : 'Fare and tip paid'); save(); }
+    if (e & (EV.LATE | EV.KO | EV.ARREST)) rider.leave();
     if (e & EV.LATE) hud.say('Too slow', 'Your passenger got out without paying');
     if (e & EV.STAR) hud.say('Police are after you', 'Get out of sight to lose them', 3);
     if (e & EV.KO) hud.say('Knocked out', 'You are going to Ndola Central Hospital');
@@ -127,7 +152,7 @@ async function boot() {
   const pose = {}, eye = new THREE.Vector3(), aim = new THREE.Vector3(), want = new THREE.Vector3(); let shake = 0, settle = true, fov = 62, reachNow = 6;
   function cameraMove(dt, t) {
     sim.playerPose(t, pose); const pace = Math.abs(g.speed), car = g.in_car; looked -= dt;
-    if (!playing) { yaw += dt * 0.05; pitch = 0.32; } else if (car && looked < 0 && pace > 1.5) { const back = g.speed < -2 && key('KeyS', 'ArrowDown') ? pose.h : pose.h; yaw += turn(yaw, back) * (1 - Math.exp(-3.4 * dt)); pitch += (0.17 - pitch) * (1 - Math.exp(-2 * dt)); }
+    if (!playing) { looked = 0; yaw += dt * 0.05; pitch = 0.32; } else if (car && looked < 0 && pace > 1.5) { const back = g.speed < -2 && key('KeyS', 'ArrowDown') ? pose.h : pose.h; yaw += turn(yaw, back) * (1 - Math.exp(-3.4 * dt)); pitch += (0.17 - pitch) * (1 - Math.exp(-2 * dt)); }
     const far = playing ? (car ? 6.4 + pace * 0.06 : 3.7) : 16, high = car ? 1.35 : 1.45, sy = Math.sin(yaw), cy = Math.cos(yaw), cp = Math.cos(pitch);
     aim.set(pose.x, high, pose.z); want.set(aim.x - sy * cp * far, high + Math.sin(pitch) * far + (car ? 0.55 : 0.2), aim.z - cy * cp * far);
     // Come closer when a wall is in the way: fast inward, slowly back out.
@@ -139,27 +164,30 @@ async function boot() {
   let last = performance.now(), left = 0, slow = 0, frames = 0, watched = 0, clock = 0, dark = 0;
   function frame(now) {
     requestAnimationFrame(frame); const real = (now - last) / 1000, dt = Math.min(0.1, real); last = now; readPad(dt);
-    if (!paused) {
-      left += dt; clock += dt; while (left >= STEP) { const [ix, iz, b] = playing ? input() : [0, 0, 0]; const e = sim.step(ix, iz, b); if (e && playing) onEvents(e); left -= STEP; }
+    const still = paused || guiding || hud.big;
+    if (!still) {
+      left += dt; clock += dt; if (started && !playing) left = 0; while (left >= STEP) { const [ix, iz, b] = playing ? input() : [0, 0, 0]; const e = sim.step(ix, iz, b); if (e && playing) onEvents(e); left -= STEP; }
       const t = left / STEP; hour = (hour + dt / 60) % 24; cameraMove(dt, t); dark = heaven.update(hour, pose.x + Math.sin(yaw) * 25, pose.z + Math.cos(yaw) * 25, camera);
       renderer.toneMappingExposure = 0.8 + dark * 0.3 - 0.2 * heaven.noon; city.update(pose.x, pose.z, dark, clock, QUALITY[level].reach); cars.update(sim, t, dt, dark, clock); people.update(sim, t, dt, clock);
-      const goal = playing ? hud.target() : null; beacon.visible = !!goal; if (goal) { beacon.position.set(goal.rx / 10, 0, goal.rz / 10); beacon.material.uniforms.t.value = clock; }
+      const goal = playing ? hud.target() : null; // The glow is a mark to see from afar. Close up the stop itself shows the place, and the glow would hide it.
+      beacon.visible = !!goal && Math.hypot(goal.rx / 10 - pose.x, goal.rz / 10 - pose.z) > 22; if (goal) { beacon.position.set(goal.rx / 10, 0, goal.rz / 10); beacon.material.uniforms.t.value = clock; }
       lamp.intensity = g.in_car ? dark * 48 : 0; lamp.position.set(pose.x + Math.sin(pose.h) * 2.1, 0.95, pose.z + Math.cos(pose.h) * 2.1); lamp.target.position.set(pose.x + Math.sin(pose.h) * 22, 0.1, pose.z + Math.cos(pose.h) * 22);
-      if (pipe.bloom) pipe.bloom.strength = 0.12 + dark * 0.42; if (playing) hud.update(dt, yaw, STATIONS[sound.station]);
+      beacon2.visible = playing && !!hud.picked; if (beacon2.visible) { beacon2.position.set(hud.picked.x, 0, hud.picked.z); beacon2.material.uniforms.t.value = clock; }
+      if (pipe.bloom) pipe.bloom.strength = 0.12 + dark * 0.42; if (playing) { hud.update(dt, yaw, STATIONS[sound.station]); rider.update(dt, { kmh: Math.abs(g.speed) * 3.6, crash, station: sound.station, left: g.job === 2 ? g.job_t : 1e9 }); crash = 0; const words = hud.talk(rider, reply); if (words) sound.talk(words, rider.name); } showWay();
       renderer.info.reset(); pipe.composer.render(dt);
     }
-    sound.update(sim, dt, { dark, throttle, horn: horn || key('KeyH'), paused: paused || !playing, camera: { rx: -Math.cos(yaw), rz: Math.sin(yaw) } });
+    sound.update(sim, dt, { dark, throttle, horn: horn || key('KeyH'), paused: still || !playing, camera: { rx: -Math.cos(yaw), rz: Math.sin(yaw) } });
     // Three slow seconds lower the quality by one step; the picture stays smooth on weak machines.
-    if (auto && playing && !paused && real < 0.5) { frames++; watched += real; if (watched > 3) { slow = watched / frames; if (slow > 0.0225 && level > 0) setQuality(level - 1, true); frames = watched = 0; } }
+    if (auto && playing && !still && real < 0.5) { frames++; watched += real; if (watched > 3) { slow = watched / frames; if (slow > 0.0225 && level > 0) setQuality(level - 1, true); frames = watched = 0; } }
   }
 
   $('stars').innerHTML = '<i></i>'.repeat(5); resize(); await progress(0.9, 'Warming up');
   for (let i = 0; i < 90; i++) sim.step(0, 0, 0);
   lap('ready');
   requestAnimationFrame(frame); await progress(1, ''); document.body.classList.add('ready'); $('play').disabled = false; $('play').focus();
-  $('play').onclick = () => { sound.start(); playing = true; yaw = near.h; pitch = 0.2; settle = true; document.body.classList.add('playing'); $('title').hidden = true; view.focus(); hud.say('Welcome to Ndola', 'Press F beside a car to get in', 6); };
+  $('play').onclick = () => { sound.start(); playing = true; yaw = g.h; pitch = 0.2; settle = true; document.body.classList.add('playing'); $('title').hidden = true; view.focus(); if (!started) hud.say('Welcome to Ndola', 'Press F beside a car to get in', 6); started = true; };
   // For tests and tinkering from the console.
-  globalThis.ndola = { times, sim, map, scene, camera, renderer, sound, setQuality, setHour: (h) => { hour = h; }, look: (y, p) => { yaw = y; pitch = p; looked = 1e9; }, get level() { return level; }, get playing() { return playing; } };
+  globalThis.ndola = { times, sim, map, hud, rider, scene, camera, renderer, sound, setQuality, setHour: (h) => { hour = h; }, look: (y, p) => { yaw = y; pitch = p; looked = 1e9; }, get level() { return level; }, get playing() { return playing; } };
 }
 
 boot().catch((e) => { console.error(e); $('loading').textContent = /WebGL/i.test(e.message) ? 'This game needs WebGL 2. Turn on hardware acceleration in your browser settings, then reload.' : `The game could not start: ${e.message}`; });

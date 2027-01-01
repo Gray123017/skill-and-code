@@ -2,64 +2,28 @@
 import * as THREE from 'three';
 import { mergeGeometries } from './vendor/jsm/utils/BufferGeometryUtils.js';
 import * as T from './textures.js';
+import { bodies } from './bodywork.js';
 import { CAR, PED, MODE, N_CARS, N_PEDS } from './sim.js';
 
 const PAINT = [0xb3202a, 0xe9e9e6, 0x1d2a44, 0x9aa1a6, 0x17181a, 0x2f6d4d, 0xc79a3b, 0x3d74a8];
 
-/** Rounds a side view, given as [z, y] points, out to a width. */
-function solid(points, width, bevel = 0.09) {
-  const s = new THREE.Shape(points.map(([z, y]) => new THREE.Vector2(z, y)));
-  const g = new THREE.ExtrudeGeometry(s, { depth: width - bevel * 2, bevelEnabled: true, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 3, curveSegments: 6 });
-  g.translate(0, 0, -(width - bevel * 2) / 2).rotateY(-Math.PI / 2);
-  // Real cars narrow toward the roof and at both ends.
-  const p = g.attributes.position;
-  for (let i = 0; i < p.count; i++) p.setX(i, p.getX(i) * (1 - Math.max(0, p.getY(i) - 0.92) * 0.24) * (1 - 0.1 * Math.min(1, Math.abs(p.getZ(i)) / 2.3) ** 5));
-  g.computeVertexNormals();
-  return smooth(g);
-}
-
-/** Shares normals across shallow edges, so that panels look pressed and not folded. */
-function smooth(g) {
-  const p = g.attributes.position, n = g.attributes.normal, groups = new Map();
-  for (let i = 0; i < p.count; i++) { const k = `${p.getX(i).toFixed(3)},${p.getY(i).toFixed(3)},${p.getZ(i).toFixed(3)}`; (groups.get(k) ?? groups.set(k, []).get(k)).push(i); }
-  const old = n.array.slice();
-  for (const list of groups.values()) for (const i of list) {
-    let x = 0, y = 0, z = 0;
-    for (const j of list) if (old[i * 3] * old[j * 3] + old[i * 3 + 1] * old[j * 3 + 1] + old[i * 3 + 2] * old[j * 3 + 2] > 0.55) { x += old[j * 3]; y += old[j * 3 + 1]; z += old[j * 3 + 2]; }
-    const l = Math.hypot(x, y, z) || 1; n.setXYZ(i, x / l, y / l, z / l);
-  }
-  return g;
-}
-
 const box = (w, h, d, x, y, z) => new THREE.BoxGeometry(w, h, d).translate(x, y, z).toNonIndexed();
 const join = (list) => mergeGeometries(list.map((g) => { const c = g.index ? g.toNonIndexed() : g; for (const k of Object.keys(c.attributes)) if (!['position', 'normal'].includes(k)) c.deleteAttribute(k); return c; }));
 
-/** Body, glass, trim, head lamps and tail lamps for each kind of car. z points forward. */
-function models() {
-  const lower = (z0, z1, hood, boot, a = 0) => [[z0, 0.36], [z0 - 0.03, 0.66], [z0 + 0.06, boot], [z0 + 0.7 + a, boot + 0.04], [z1 - 1.25, hood + 0.03], [z1 - 0.25, hood - 0.1], [z1, hood - 0.24], [z1 + 0.02, 0.4], [z1 - 0.1, 0.32],
-    // Wheel arches.
-    [z1 - 0.42, 0.32], [z1 - 0.5, 0.56], [z1 - 0.72, 0.7], [z1 - 0.94, 0.7], [z1 - 1.14, 0.56], [z1 - 1.22, 0.3], [z0 + 1.22, 0.3], [z0 + 1.14, 0.56], [z0 + 0.94, 0.7], [z0 + 0.72, 0.7], [z0 + 0.5, 0.56], [z0 + 0.42, 0.32]];
-  const lamps = (z0, z1, y0, y1, w) => [join([box(0.42, 0.17, 0.1, w, y1, z1 + 0.09), box(0.42, 0.17, 0.1, -w, y1, z1 + 0.09)]), join([box(0.38, 0.17, 0.1, w, y0, z0 - 0.08), box(0.38, 0.17, 0.1, -w, y0, z0 - 0.08)])];
-  const trim = (z0, z1, w, extra = []) => join([box(w * 2 + 0.02, 0.17, 0.12, 0, 0.42, z1 + 0.07), box(w * 2 + 0.02, 0.17, 0.12, 0, 0.42, z0 - 0.09), box(w * 2 - 0.7, 0.14, 0.08, 0, 0.62, z1 + 0.07), box(0.2, 0.13, 0.12, w + 0.06, 1.02, 0.72), box(0.2, 0.13, 0.12, -w - 0.06, 1.02, 0.72), ...[1, -1].flatMap((s) => [box(0.03, 0.035, 0.18, s * (w + 0.05), 0.86, -0.12), box(0.03, 0.035, 0.18, s * (w + 0.05), 0.86, -1.02), box(0.012, 0.5, 0.012, s * (w + 0.052), 0.66, 0.06), box(0.012, 0.44, 0.012, s * (w + 0.052), 0.7, -0.88), box(0.012, 0.44, 0.012, s * (w + 0.052), 0.7, 0.92)]), box(w * 2 - 0.3, 0.2, z1 - z0 - 2.4, 0, 0.32, 0), ...extra]);
-  const car = (z0, z1, hood, boot, glass, roof, width, extra, a) => { const [head, tail] = lamps(z0 - 0.0, z1 - 0.02, boot - 0.16, hood - 0.27, width / 2 - 0.27); return { body: join([solid(lower(z0, z1, hood, boot, a), width), solid(roof, width - 0.3, 0.05)]), glass: solid(glass, width - 0.2, 0.07), trim: trim(z0, z1, width / 2 - 0.05, extra), head, tail, z0, z1, top: Math.max(...roof.map((p) => p[1])) }; };
-  const saloon = [[-1.72, 0.92], [-1.12, 1.34], [0.18, 1.38], [1.0, 0.94]], hatch = [[-2.0, 0.95], [-1.72, 1.42], [0.1, 1.44], [0.98, 0.94]];
-  const sedan = car(-2.2, 2.2, 0.98, 1.0, saloon, [[-1.14, 1.36], [-1.02, 1.42], [0.06, 1.44], [0.2, 1.38]], 1.76, []);
-  const hatchback = car(-2.05, 2.05, 0.98, 1.0, hatch, [[-1.78, 1.42], [-1.6, 1.49], [0, 1.5], [0.12, 1.44]], 1.72, []);
-  const bus = car(-2.35, 2.3, 1.12, 1.12, [[-2.2, 1.06], [-2.16, 1.82], [1.2, 1.84], [1.86, 1.08]], [[-2.22, 1.8], [-2.12, 1.98], [0.9, 2.0], [1.24, 1.82]], 1.84, [box(1.86, 0.1, 4.3, 0, 0.86, -0.05)]);
-  const pickup = car(-2.3, 2.3, 1.08, 1.0, [[-0.55, 1.0], [-0.42, 1.58], [0.5, 1.6], [1.12, 1.04]], [[-0.46, 1.55], [-0.36, 1.66], [0.4, 1.68], [0.54, 1.58]], 1.84, [box(1.5, 0.03, 1.5, 0, 1.07, -1.42), box(1.7, 0.05, 0.05, 0, 1.5, -0.66), box(0.05, 0.45, 0.05, 0.8, 1.26, -0.66), box(0.05, 0.45, 0.05, -0.8, 1.26, -0.66)]);
-  return [hatchback, bus, pickup, sedan, sedan];
-}
+/** One mesh each of body, glass, trim, head lamps, tail lamps and chrome for every kind of car. */
+const models = () => bodies().map((b) => ({ ...b, ...Object.fromEntries(['body', 'glass', 'trim', 'head', 'tail', 'chrome'].map((k) => [k, join(b[k])])) }));
 
 export class Cars {
   constructor(scene, glow) {
     this.o = new THREE.Object3D(); this.pose = {}; this.colour = new THREE.Color();
     const make = (g, m, n = N_CARS, shadow = true) => { const mesh = new THREE.InstancedMesh(g, m, n); mesh.frustumCulled = false; mesh.castShadow = shadow; mesh.receiveShadow = true; mesh.count = 0; scene.add(mesh); return mesh; };
-    const paint = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.42, metalness: 0.35, clearcoat: 1, clearcoatRoughness: 0.06 });
+    const paint = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.38, metalness: 0.3, clearcoat: 1, clearcoatRoughness: 0.04, side: THREE.DoubleSide });
+    const chrome = new THREE.MeshStandardMaterial({ color: 0xdfe3e6, roughness: 0.16, metalness: 1 });
     const glass = new THREE.MeshPhysicalMaterial({ color: 0x0c1216, roughness: 0.05, metalness: 0.2, clearcoat: 1 });
     const trim = new THREE.MeshStandardMaterial({ color: 0x17181a, roughness: 0.6 });
     this.head = new THREE.MeshStandardMaterial({ color: 0xf3f1ea, emissive: 0xfff0d0, emissiveIntensity: 0.1, roughness: 0.15 });
     this.tail = new THREE.MeshStandardMaterial({ color: 0xc01812, emissive: 0xff0a04, emissiveIntensity: 0.3, roughness: 0.25 });
-    this.kinds = models().map((m) => ({ m, parts: [make(m.body, paint), make(m.glass, glass), make(m.trim, trim), make(m.head, this.head, N_CARS, false), make(m.tail, this.tail, N_CARS, false)] }));
+    this.kinds = models().map((m) => ({ m, parts: [make(m.body, paint), make(m.glass, glass), make(m.trim, trim), make(m.head, this.head, N_CARS, false), make(m.tail, this.tail, N_CARS, false), make(m.chrome, chrome, N_CARS, false)] }));
     const tyre = new THREE.TorusGeometry(0.24, 0.1, 10, 24).rotateY(Math.PI / 2).scale(1.15, 1, 1);
     this.plates = make(join([box(0.46, 0.12, 0.02, 0, 0.6, 0)]), new THREE.MeshStandardMaterial({ color: 0xe9b92f, roughness: 0.6 }), N_CARS, false);
     this.tyres = make(tyre, new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.95 }), N_CARS * 4);
@@ -90,7 +54,7 @@ export class Cars {
       o.rotation.set(this.pitch[i], pose.h, this.roll[i], 'YXZ'); o.position.set(pose.x, Math.sin(time * 9 + i) * Math.min(0.006, Math.abs(speed) * 0.0006), pose.z); o.scale.setScalar(1); o.updateMatrix();
       for (const p of parts) p.setMatrixAt(n, o.matrix);
       this.shades.setMatrixAt(shades++, o.matrix);
-      this.plates.setMatrixAt(shades - 1, o.matrix.clone().multiply(new THREE.Matrix4().makeTranslation(0, 0, m.z0 - 0.155)));
+      this.plates.setMatrixAt(shades - 1, o.matrix.clone().multiply(new THREE.Matrix4().makeTranslation(0, m.plate[0] - 0.6, m.plate[1])));
       const hurt = THREE.MathUtils.clamp(sim.car(i, CAR.hp) / 100, 0, 1);
       this.colour.set(kind === 3 ? 0xf2f3f4 : kind === 1 ? 0x2c62b0 : PAINT[sim.car(i, CAR.paint) % 8]).multiplyScalar(0.35 + 0.65 * hurt);
       parts[0].setColorAt(n, this.colour);
@@ -102,9 +66,9 @@ export class Cars {
         police++;
       }
       if (dark > 0.05 && mode !== MODE.PARKED) this.beams.setMatrixAt(beams++, o.matrix);
-      const body = o.matrix.clone(), w = kind === 1 || kind === 2 ? 0.84 : 0.79;
+      const body = o.matrix.clone(), w = m.half - 0.1;
       for (const [sx, sz] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) {
-        o.position.set(sx * w, 0.34, sz > 0 ? m.z1 - 0.83 : m.z0 + 0.83); o.rotation.set(0, sz > 0 ? -steer * 0.5 : 0, 0); o.updateMatrix();
+        o.position.set(sx * w, 0.34, m.wheels[sz > 0 ? 1 : 0]); o.rotation.set(0, sz > 0 ? -steer * 0.5 : 0, 0); o.updateMatrix();
         const mat = body.clone().multiply(o.matrix).multiply(new THREE.Matrix4().makeRotationX(this.spin[i]));
         this.tyres.setMatrixAt(wheels, mat); this.rims.setMatrixAt(wheels++, mat);
       }
@@ -125,7 +89,7 @@ const LEGS = [0x23304a, 0x3b3026, 0x1a1a1d, 0x5a5a56, 0x6b5a44];
 /** People. Instance 0 of every part is the player. */
 export class People {
   constructor(scene) {
-    const n = N_PEDS + 1, make = (g, m, k = 1) => { const mesh = new THREE.InstancedMesh(g, m, n * k); mesh.frustumCulled = false; mesh.castShadow = mesh.receiveShadow = true; mesh.count = 0; scene.add(mesh); return mesh; };
+    const n = N_PEDS + 2, make = (g, m, k = 1) => { const mesh = new THREE.InstancedMesh(g, m, n * k); mesh.frustumCulled = false; mesh.castShadow = mesh.receiveShadow = true; mesh.count = 0; scene.add(mesh); return mesh; };
     const skin = new THREE.MeshStandardMaterial({ roughness: 0.6 }), cloth = new THREE.MeshStandardMaterial({ roughness: 0.9 }), hair = new THREE.MeshStandardMaterial({ color: 0x120e0c, roughness: 1 }), shoe = new THREE.MeshStandardMaterial({ color: 0x211b18, roughness: 0.7 });
     const limb = (r, len) => new THREE.CapsuleGeometry(r, len, 5, 10).translate(0, -len / 2, 0);
     const head = join([new THREE.SphereGeometry(0.115, 20, 16).scale(0.92, 1.12, 1), new THREE.CylinderGeometry(0.05, 0.06, 0.12, 10).translate(0, -0.14, -0.01), new THREE.SphereGeometry(0.022, 8, 6).translate(0, -0.01, 0.115), new THREE.SphereGeometry(0.026, 8, 6).translate(0.108, 0, 0), new THREE.SphereGeometry(0.026, 8, 6).translate(-0.108, 0, 0)]);
@@ -137,7 +101,7 @@ export class People {
       arm: make(limb(0.05, 0.24), cloth, 2), hand: make(join([limb(0.04, 0.22), new THREE.SphereGeometry(0.045, 8, 8).translate(0, -0.26, 0)]), skin, 2),
     };
     this.eyes = make(join([new THREE.SphereGeometry(0.017, 8, 6).translate(0.042, 0.02, 0.105), new THREE.SphereGeometry(0.017, 8, 6).translate(-0.042, 0.02, 0.105)]), new THREE.MeshStandardMaterial({ color: 0xf5f5f5, roughness: 0.2 }));
-    this.m = Array.from({ length: 8 }, () => new THREE.Matrix4()); this.e = new THREE.Euler(); this.q = new THREE.Quaternion(); this.v = new THREE.Vector3(); this.one = new THREE.Vector3(1, 1, 1); this.c = new THREE.Color(); this.pose = {}; this.walk = 0; this.fall = new Float32Array(N_PEDS + 1);
+    this.m = Array.from({ length: 8 }, () => new THREE.Matrix4()); this.e = new THREE.Euler(); this.q = new THREE.Quaternion(); this.v = new THREE.Vector3(); this.one = new THREE.Vector3(1, 1, 1); this.c = new THREE.Color(); this.pose = {}; this.walk = 0; this.fall = new Float32Array(N_PEDS + 2);
   }
 
   at(out, parent, x, y, z, rx = 0, ry = 0, rz = 0) { this.q.setFromEuler(this.e.set(rx, ry, rz)); return out.compose(this.v.set(x, y, z), this.q, this.one).premultiply(parent); }
@@ -171,6 +135,8 @@ export class People {
       sim.pose('peds', i, t, pose); this.fall[i + 1] += ((mode === 3 ? 1 : 0) - this.fall[i + 1]) * Math.min(1, dt * 7);
       this.place(n++, pose.x, pose.z, pose.h, sim.ped(i, PED.phase), mode === 2 ? 4.6 : mode === 3 ? 0 : 1.35, sim.ped(i, PED.looks), this.fall[i + 1], false);
     }
+    // The next passenger waits at the stop, and looks round for the car.
+    const stop = g.job === 1 && sim.stops[g.job_from]; if (stop) this.place(n++, stop.waitX, stop.waitZ, stop.h + Math.sin(time * 0.5) * 0.5, time * 1.4, 0, 11 + g.job_from * 37 + g.jobs_done * 53, 0, false);
     for (const k in this.p) done(this.p[k], ['thigh', 'shin', 'shoe', 'arm', 'hand'].includes(k) ? n * 2 : n);
     done(this.eyes, n);
   }

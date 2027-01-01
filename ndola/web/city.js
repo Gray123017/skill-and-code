@@ -1,6 +1,8 @@
 // The parts of the city that never move: ground, roads, buildings, trees and lamps.
 import * as THREE from 'three';
 import * as T from './textures.js';
+import { placeStops } from './stops.js';
+import { mergeGeometries } from './vendor/jsm/utils/BufferGeometryUtils.js';
 
 const CHUNK = 260;
 const M = 0.1; // map units are decimetres
@@ -234,6 +236,7 @@ export function buildCity(map, scene) {
     ribbon(mesh, 'steel', pts, 0.05, 0.14, 1);
   }
   mesh.build(mats, group);
+  shelters(placeStops(map), group, night);
 
   const trees = new Trees(map, group), lamps = new Lamps(map, group, glow);
   return {
@@ -242,12 +245,32 @@ export function buildCity(map, scene) {
   };
 }
 
+/** A shelter with a bench and a sign at every passenger stop. In a shelter's own space z faces the road. */
+function shelters(stops, group, night) {
+  const box = (w, h, d, x, y, z, rx = 0) => new THREE.BoxGeometry(w, h, d).rotateX(rx).translate(x, y, z), tube = (r, h, x, y, z) => new THREE.CylinderGeometry(r, r, h, 12).translate(x, y, z);
+  const sign = document.createElement('canvas'); sign.width = 512; sign.height = 96; const c = sign.getContext('2d'); c.fillStyle = '#0b4a78'; c.fillRect(0, 0, 512, 96); c.fillStyle = '#fff'; c.font = '800 58px Archivo, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('PASSENGER STOP', 256, 52, 480);
+  const steel = new THREE.MeshStandardMaterial({ color: 0x3e4a50, roughness: 0.4, metalness: 0.7 }), roof = new THREE.MeshStandardMaterial({ color: 0x0f6a3e, roughness: 0.45, metalness: 0.2 }), wood = new THREE.MeshStandardMaterial({ color: 0x8a5a32, roughness: 0.8 }), slab = new THREE.MeshStandardMaterial({ color: 0xa7a298, roughness: 0.95 });
+  const glass = new THREE.MeshStandardMaterial({ color: 0xa8c8d2, roughness: 0.08, metalness: 0.1, transparent: true, opacity: 0.32, side: THREE.DoubleSide, depthWrite: false }), board = new THREE.MeshStandardMaterial({ map: T.texture(sign, false), emissive: 0xffffff, emissiveMap: T.texture(sign, false), emissiveIntensity: 0, roughness: 0.5 }); night.push([board, 0.9]);
+  const parts = [
+    [slab, [box(4.4, 0.14, 2.5, 0, 0.07, 0)]],
+    [steel, [...[-1.9, 1.9].flatMap((x) => [tube(0.045, 2.5, x, 1.35, -0.75), tube(0.045, 2.34, x, 1.27, 0.55)]), box(3.8, 0.05, 0.05, 0, 0.5, -0.75), box(3.8, 0.05, 0.05, 0, 2.1, -0.75), ...[-1.2, 0, 1.2].map((x) => box(0.05, 0.42, 0.3, x, 0.35, -0.42)), tube(0.04, 3.1, 2.55, 1.55, 0.8)]],
+    [roof, [box(4.3, 0.09, 1.95, 0, 2.58, -0.05, 0.1), box(4.3, 0.2, 0.05, 0, 2.47, 0.92)]],
+    [wood, [-0.54, -0.41, -0.28].map((z) => box(3.1, 0.045, 0.11, 0, 0.58, z))],
+    [glass, [box(3.7, 1.5, 0.015, 0, 1.3, -0.75), box(0.015, 1.5, 1.0, -1.9, 1.3, -0.15)]],
+    [board, [new THREE.PlaneGeometry(1.9, 0.36).translate(0, 2.47, 0.95), new THREE.PlaneGeometry(1.0, 0.19).translate(2.55, 2.9, 0.85), new THREE.PlaneGeometry(1.0, 0.19).rotateY(Math.PI).translate(2.55, 2.9, 0.75)]],
+  ];
+  const o = new THREE.Object3D();
+  for (const [material, list] of parts) { const mesh = new THREE.InstancedMesh(mergeGeometries(list), material, stops.length); stops.forEach((s, i) => { o.position.set(s.x, 0, s.z); o.rotation.y = s.h; o.updateMatrix(); mesh.setMatrixAt(i, o.matrix); }); mesh.castShadow = material !== glass && material !== board; mesh.receiveShadow = true; mesh.frustumCulled = false; group.add(mesh); }
+}
+
 /** Trees near the player, as instances of three models. */
 class Trees {
   constructor(map, group) {
     this.time = { value: 0 }; this.at = [1e9, 1e9]; this.all = [[], [], []]; this.kinds = [];
     const rnd = T.random(808), N = 1500;
+    const stops = placeStops(map);
     for (let i = 0; i < map.trees.length; i += 2) {
+      if (stops.some((s) => Math.hypot(map.trees[i] * M - s.x, map.trees[i + 1] * M - s.z) < 5.5)) { rnd(); rnd(); rnd(); continue; }
       const k = rnd(), kind = k < 0.62 ? 0 : k < 0.88 ? 1 : 2;
       this.all[kind].push([map.trees[i] * M, map.trees[i + 1] * M, 0.75 + rnd() * 0.65, rnd() * 6.28]);
     }

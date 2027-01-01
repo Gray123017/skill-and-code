@@ -13,7 +13,7 @@
   "main": "main.cjs",
   "scripts": {
     "start": "node -e \"require('fs').cpSync('../web','web',{recursive:true})\" && electron .",
-    "linux": "electron-builder --linux --x64",
+    "linux": "electron-builder --linux --x64 -c.productName=ndola-drive",
     "windows": "electron-builder --win --x64"
   },
   "devDependencies": {
@@ -51,7 +51,12 @@
       "executableName": "ndola-drive",
       "maintainer": "Gray123017 <Gray123017@users.noreply.github.com>",
       "synopsis": "Open-world driving on the streets of Ndola",
-      "syncDesktopName": true
+      "syncDesktopName": true,
+      "desktop": {
+        "entry": {
+          "Name": "Ndola Drive"
+        }
+      }
     },
     "win": {
       "target": [

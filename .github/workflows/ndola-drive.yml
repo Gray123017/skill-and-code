@@ -80,7 +80,9 @@ jobs:
       - name: Play the installed game
         run: |
           useradd -m player
+          # Both of Chromium's sandboxes must work: which one is used depends on the system.
           su player -c 'cd ~ && timeout 180 xvfb-run -a ndola-drive --smoke-test'
+          su player -c 'cd ~ && timeout 180 xvfb-run -a ndola-drive --smoke-test --disable-namespace-sandbox'
 
   test-windows:
     needs: package

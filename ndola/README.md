@@ -54,7 +54,7 @@ node tools/soak.mjs                       # plays the simulation on the real map
 python3 -m http.server -d web 8000        # play at http://localhost:8000
 
 cd desktop && npm ci
-npm run linux                             # .deb and .rpm; needs rpmbuild
+npm run linux                             # .deb and .rpm in /opt/ndola-drive; needs rpmbuild
 npm run windows                           # .exe; run it on Windows
 ```
 

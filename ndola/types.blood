@@ -11,12 +11,38 @@ pub const CAR_TRAFFIC: u32 = 2
 pub const CAR_POLICE: u32 = 3
 pub const CAR_PLAYER: u32 = 4
 
+pub const KIND_BUS: u32 = 1
 pub const KIND_POLICE: u32 = 3
+pub const KIND_TAXI: u32 = 5
+pub const KIND_BIKE: u32 = 6
+
+/// What the player works as.
+pub const ROLE_TAXI: u32 = 0
+pub const ROLE_BUS: u32 = 1
+pub const ROLE_BIKE: u32 = 2
+
+/// Indicator lamps.
+pub const SIGNAL_NONE: u32 = 0
+pub const SIGNAL_LEFT: u32 = 1
+pub const SIGNAL_RIGHT: u32 = 2
+
+/// Bits of `Way.rules`. They hold at the far end of the way, or along it for the last three.
+pub const RULE_YIELD: u32 = 1
+pub const RULE_LIGHT_A: u32 = 2
+pub const RULE_LIGHT_B: u32 = 4
+pub const RULE_RING: u32 = 8
+pub const RULE_WALK_LEFT: u32 = 16
+pub const RULE_WALK_RIGHT: u32 = 32
+/// Leads only to dead ends.
+pub const RULE_BLIND: u32 = 64
+/// `Way.oneway` of the direction that nobody may drive.
+pub const WRONG_WAY: u32 = 2
 
 pub const PED_OFF: u32 = 0
 pub const PED_WALK: u32 = 1
 pub const PED_FLEE: u32 = 2
 pub const PED_DOWN: u32 = 3
+pub const PED_CROSS: u32 = 4
 
 pub const PLAYING: u32 = 0
 pub const WASTED: u32 = 1
@@ -25,6 +51,8 @@ pub const BUSTED: u32 = 2
 pub const JOB_NONE: u32 = 0
 pub const JOB_PICKUP: u32 = 1
 pub const JOB_DROP: u32 = 2
+/// A bus on its way to the next stop.
+pub const JOB_ROUTE: u32 = 3
 
 pub const BTN_ENTER: u32 = 1
 pub const BTN_BRAKE: u32 = 2
@@ -41,6 +69,8 @@ pub const EV_WASTED: u32 = 128
 pub const EV_BUSTED: u32 = 256
 pub const EV_STAR: u32 = 512
 pub const EV_RESPAWN: u32 = 1024
+pub const EV_HUMP: u32 = 2048
+pub const EV_STOP: u32 = 4096
 
 /// Collision grid: square cells, `GRID` by `GRID`, centred on the origin.
 pub const CELL: f32 = 32.0
@@ -72,6 +102,19 @@ pub struct Game {
     pub events: u32
     pub hit: f32
     pub paid: f32
+    /// Seconds since the game was opened. Robots run on it; `time` starts again after a respawn.
+    pub clock: f32
+    pub role: u32
+    /// The player's own vehicle, as an index into the cars plus one, or 0.
+    pub own: u32
+    pub signal: u32
+    /// Passengers on the bus.
+    pub aboard: u32
+    /// Seconds until the next hump can be felt.
+    pub jolt: f32
+    /// How many got on and off the bus at the last stop.
+    pub got_on: u32
+    pub got_off: u32
 }
 
 @repr(C)
@@ -93,6 +136,16 @@ pub struct Car {
     pub stuck: f32
     pub stun: f32
     pub speed: f32
+    /// The driver's plan: a random number that fixes every turn to come.
+    pub trip: u32
+    pub signal: u32
+    /// The junction this car has been let into, or 0.
+    pub go: u32
+    /// How far the car has pulled out to the right of its lane.
+    pub shift: f32
+    /// The car being overtaken, as an index plus one, or 0.
+    pub passing: u32
+    pub rest: f32
 }
 
 @repr(C)
@@ -120,6 +173,9 @@ pub struct Node {
     pub z: f32
     pub first: u32
     pub count: u32
+    /// Nodes of one junction share a number. 0 means no junction.
+    pub group: u32
+    pub spare: u32
 }
 
 @repr(C)
@@ -129,6 +185,12 @@ pub struct Way {
     pub half: f32
     pub oneway: u32
     pub class: u32
+    pub rules: u32
+    /// Where to wait: metres before the far end.
+    pub stop: f32
+    /// When the robot at the far end starts its cycle, in seconds.
+    pub phase: f32
+    pub len: f32
 }
 
 /// One wall of a building.
@@ -146,6 +208,16 @@ pub struct Wall {
 pub struct Mark {
     pub x: f32
     pub z: f32
+}
+
+/// A speed hump across a road that runs along `h`.
+@repr(C)
+@derive(Copy)
+pub struct Hump {
+    pub x: f32
+    pub z: f32
+    pub h: f32
+    pub half: f32
 }
 
 /// Player input for one step. On foot, `ix`/`iz` is the walking direction. In a car, `ix`

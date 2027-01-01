@@ -78,18 +78,39 @@ export function carBody(spec) {
   for (const s of [1, -1]) { for (const z of gaps) trim.push(sheet((q, y) => [s * (sides(y, z) + 0.004), y, q], [z - 0.007, z + 0.007], steps(Math.max(low(z), sill) + 0.04, belt(z) - 0.09, 10), s < 0)); for (const z of spec.handles) chrome.push(pod(0.035, 0.035, 0.2, s * (sides(belt(z) - 0.16, z) + 0.012), belt(z) - 0.16, z)); trim.push(box(0.05, 0.1, wheels[1] - wheels[0] - R * 2.1, s * (half * 0.95), sill + 0.02, (wheels[0] + wheels[1]) / 2)); }
   for (const x of [0.28, -0.36]) trim.push(box(0.5, 0.012, 0.02, x, belt(c1 - 0.06) + 0.035, c1 - 0.1, 0, 0.08));
   trim.push(box(half * 1.7, 0.1, z1 - z0 - 0.7, 0, sill + 0.03, 0)); chrome.push(new THREE.CylinderGeometry(0.035, 0.035, 0.2, 10).rotateX(Math.PI / 2).translate(-half * 0.55, 0.26, rear));
-  return { body, glass, trim, chrome, head, tail, z0, z1, half, top: roof((r0 + r1) / 2), wheels, plate: [0.47, z0 - 0.125], box };
+  return { body, glass, trim, chrome, head, tail, lamps: [[half * 0.8, hood - 0.2, z1 - 0.1], [half * 0.86, boot - (spec.tall ? 0.42 : 0.2), z0 + 0.02]], z0, z1, half, top: roof((r0 + r1) / 2), wheels, plate: [0.47, z0 - 0.125], box };
 }
 
-/** Hatchback, minibus, pickup, and the two saloons, in the order of `kind` in ../traffic.blood. */
+/** Hatchback, minibus, pickup, police, saloon, taxi and motorbike, in the order of `kind` in ../physics.blood. */
 export function bodies() {
   const saloon = { z0: -2.2, z1: 2.15, half: 0.87, wheels: [-1.33, 1.32], cabin: [-1.78, 1.12], top: [-0.92, 0.2], belt: [[-2.2, 0.9], [-2.05, 0.99], [-1.4, 1.0], [0.9, 0.95], [1.4, 0.92], [1.95, 0.8], [2.15, 0.68]], roof: [[-1.78, 0.95], [-1.3, 1.26], [-0.9, 1.4], [-0.35, 1.45], [0.15, 1.42], [0.6, 1.2], [1.12, 0.9]], pillars: [[-0.3, 0.045], [-1.12, 0.03]], doors: [0.72], handles: [-0.1, -0.98] };
   const hatch = { ...saloon, z0: -1.95, z1: 1.95, half: 0.85, wheels: [-1.22, 1.22], cabin: [-1.86, 1.12], top: [-1.5, 0.22], belt: [[-1.95, 0.84], [-1.85, 0.98], [-1.0, 0.99], [0.9, 0.95], [1.3, 0.93], [1.78, 0.8], [1.95, 0.68]], roof: [[-1.86, 0.97], [-1.68, 1.28], [-1.45, 1.45], [-0.5, 1.52], [0.15, 1.48], [0.62, 1.23], [1.12, 0.91]], pillars: [[-0.34, 0.045], [-1.18, 0.05]], handles: [-0.14, -1.0], tall: true };
   const bus = { ...saloon, z0: -2.4, z1: 2.3, half: 0.93, wheels: [-1.5, 1.45], cabin: [-2.36, 2.06], top: [-2.16, 1.3], upright: 0.5, belt: [[-2.4, 1.0], [-2.3, 1.12], [1.5, 1.1], [1.9, 1.05], [2.18, 0.93], [2.3, 0.78]], roof: [[-2.36, 1.1], [-2.26, 1.75], [-2.05, 1.95], [0, 2.02], [1.15, 1.98], [1.42, 1.88], [1.74, 1.5], [2.06, 0.98]], pillars: [[-1.55, 0.05], [-0.65, 0.05], [0.3, 0.06]], doors: [1.22], handles: [0.42, -0.5], tall: true, mirror: 0.62 };
   const pickup = { ...saloon, z0: -2.45, z1: 2.3, half: 0.92, wheels: [-1.5, 1.48], cabin: [-0.72, 1.34], top: [-0.5, 0.42], belt: [[-2.45, 0.98], [-2.35, 1.04], [0.9, 1.06], [1.5, 1.04], [2.1, 0.94], [2.3, 0.78]], roof: [[-0.72, 1.0], [-0.62, 1.45], [-0.45, 1.66], [0, 1.72], [0.38, 1.68], [0.8, 1.42], [1.34, 1.0]], pillars: [[-0.38, 0.04]], doors: [0.86], handles: [-0.14], tall: true, sill: 0.34 };
-  const list = [hatch, bus, pickup, saloon, saloon].map(carBody);
+  const list = [hatch, bus, pickup, saloon, saloon, saloon].map(carBody);
   const box = (w, h, d, x, y, z) => new THREE.BoxGeometry(w, h, d).translate(x, y, z), tray = list[2];
   tray.trim.push(box(1.5, 0.03, 1.55, 0, 1.075, -1.55)); tray.body.push(box(0.1, 0.1, 1.7, 0.8, 1.1, -1.56), box(0.1, 0.1, 1.7, -0.8, 1.1, -1.56), box(1.66, 0.1, 0.08, 0, 1.1, -2.38));
   tray.chrome.push(...[0.72, -0.72].map((x) => new THREE.CylinderGeometry(0.03, 0.03, 0.5, 10).translate(x, 1.34, -0.86)), new THREE.CylinderGeometry(0.03, 0.03, 1.46, 10).rotateZ(Math.PI / 2).translate(0, 1.59, -0.86));
-  return list;
+  return [...list, motorbike()];
+}
+
+const bar = (a, b, r) => { const d = new THREE.Vector3(...b).sub(new THREE.Vector3(...a)), g = new THREE.CylinderGeometry(r, r, d.length(), 10); g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.clone().normalize())); return g.translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2); };
+
+function motorbike() {
+  const body = [pod(0.3, 0.3, 0.62, 0, 0.86, 0.14), pod(0.24, 0.2, 0.5, 0, 0.78, -0.62), pod(0.17, 0.07, 0.55, 0, 0.7, 0.72), pod(0.26, 0.3, 0.22, 0, 0.98, 0.62)];
+  const trim = [pod(0.3, 0.13, 0.8, 0, 0.94, -0.36), pod(0.3, 0.36, 0.42, 0, 0.5, 0.06), box(0.26, 0.22, 0.34, 0, 0.44, -0.1), ...both((s) => pod(0.13, 0.07, 0.07, s * 0.36, 1.12, 0.42)), ...both((s) => box(0.16, 0.03, 0.07, s * 0.2, 0.36, -0.12)), box(0.02, 0.1, 0.2, 0, 0.62, -0.95)];
+  // A box for parcels behind the seat.
+  trim.push(box(0.46, 0.4, 0.42, 0, 1.18, -0.82));
+  const chrome = [...both((s) => bar([s * 0.1, 0.34, 0.74], [s * 0.1, 1.06, 0.46], 0.025)), bar([-0.36, 1.12, 0.42], [0.36, 1.12, 0.42], 0.016), ...both((s) => bar([s * 0.1, 0.34, -0.66], [s * 0.1, 0.8, -0.5], 0.024)), bar([-0.15, 0.36, 0.05], [-0.16, 0.42, -0.95], 0.045), ...both((s) => bar([s * 0.3, 1.13, 0.42], [s * 0.38, 1.34, 0.4], 0.008)), ...both((s) => pod(0.13, 0.09, 0.03, s * 0.39, 1.36, 0.4))];
+  return { body, glass: [pod(0.24, 0.24, 0.03, 0, 1.2, 0.62)], trim, chrome, head: [pod(0.19, 0.17, 0.1, 0, 0.98, 0.73)], tail: [pod(0.16, 0.07, 0.06, 0, 0.84, -0.9)], lamps: [[0.24, 0.98, 0.6], [0.2, 0.84, -0.86]], z0: -1.05, z1: 1.05, half: 0.35, top: 1.3, wheels: [-0.66, 0.74], plate: [0.6, -0.98], box };
+}
+
+/** Somebody who rides the motorbike: clothes, skin and helmet. */
+export function rider() {
+  const limb = (a, b, r) => [bar(a, b, r), pod(r * 2, r * 2, r * 2, ...a), pod(r * 2, r * 2, r * 2, ...b)];
+  return {
+    cloth: [pod(0.42, 0.62, 0.28, 0, 1.33, -0.24), ...both((s) => limb([s * 0.2, 1.52, -0.18], [s * 0.34, 1.24, 0.08], 0.055)).flat(), ...both((s) => limb([s * 0.34, 1.24, 0.08], [s * 0.34, 1.14, 0.36], 0.045)).flat()],
+    dark: [pod(0.36, 0.26, 0.34, 0, 1.02, -0.3), ...both((s) => limb([s * 0.13, 1.0, -0.24], [s * 0.21, 0.82, 0.16], 0.08)).flat(), ...both((s) => limb([s * 0.21, 0.82, 0.16], [s * 0.19, 0.42, -0.08], 0.062)).flat(), ...both((s) => pod(0.1, 0.1, 0.27, s * 0.19, 0.4, -0.02))],
+    helmet: [pod(0.28, 0.31, 0.32, 0, 1.8, -0.14)], visor: [pod(0.22, 0.12, 0.1, 0, 1.79, 0.0)],
+  };
 }

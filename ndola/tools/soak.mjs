@@ -7,14 +7,14 @@ const map = JSON.parse(readFileSync(new URL('../web/map.json', import.meta.url))
 const sim = await Sim.load(map, readFileSync(new URL('../web/sim.wasm', import.meta.url))), g = sim.game;
 const count = (n, of, mode) => { let c = 0; for (let i = 0; i < n; i++) c += of(i) === mode; return c; };
 const finite = () => { for (let i = 0; i < N_CARS; i++) assert(Number.isFinite(sim.car(i, CAR.x)) && Number.isFinite(sim.car(i, CAR.h))); assert(Number.isFinite(g.x) && Number.isFinite(g.z)); };
-const place = (m) => { g.x = m.rx / 10; g.z = m.rz / 10; };
+const place = (m) => { const s = sim.stops[map.marks.indexOf(m)]; g.x = s.x; g.z = s.z; };
 
 // Every landmark has living streets, with traffic that keeps moving.
 let ms = 0, steps = 0, moving = 0, traffic = 0;
 for (const m of map.marks) {
   Object.assign(g, { hp: 100, seed: 99 + steps, time: 0, wanted: 0, job: 0, in_car: 0, state: 0 }); place(m);
   for (let i = 0; i < N_CARS; i++) sim.setCar(i, { mode: MODE.OFF });
-  g.x += 7; const t = performance.now(); for (let i = 0; i < 1800; i++) { sim.step(0, 0, 0); g.hp = 100; } ms += performance.now() - t; steps += 1800; finite();
+  const t = performance.now(); for (let i = 0; i < 1800; i++) { sim.step(0, 0, 0); g.hp = 100; } ms += performance.now() - t; steps += 1800; finite();
   const cars = count(N_CARS, (i) => sim.car(i, CAR.mode), MODE.TRAFFIC), peds = N_PEDS - count(N_PEDS, (i) => sim.ped(i, PED.mode), 0); let go = 0;
   for (let i = 0; i < N_CARS; i++) if (sim.car(i, CAR.mode) === MODE.TRAFFIC && sim.car(i, CAR.speed) > 1) go++;
   moving += go; traffic += cars; console.log(`${m.n.padEnd(28)} ${String(cars).padStart(2)} cars, ${String(go).padStart(2)} moving, ${peds} people`);

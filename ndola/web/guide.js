@@ -21,6 +21,8 @@ export const GUIDE = [
     { caps: ['T', 'Esc'], codes: ['KeyT', 'Escape', 'KeyP'], text: 'Menu: main menu, exit, sound, picture' },
     { caps: ['K'], codes: ['KeyK'], text: 'This key guide' },
     { caps: ['Y'], codes: ['KeyY'], text: 'City map: click a place for directions' },
+    { caps: ['+', '−', 'Mouse wheel'], codes: ['Equal', 'Minus', 'NumpadAdd', 'NumpadSubtract'], text: 'On the map: zoom in and out, drag to move' },
+    { caps: ['1', '2', '3'], codes: ['Digit3'], text: 'Choose a job: taxi, bus or motorbike' },
     { caps: ['N'], codes: ['KeyN'], text: 'Skip two hours, day or night' },
     { caps: ['Mouse'], text: 'Look around' },
     { caps: ['F11'], text: 'Full screen' },

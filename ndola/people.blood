@@ -1,0 +1,158 @@
+/// People on foot. They keep to the side of the road, walk round corners on the footpath, and cross
+/// only when no car is coming.
+namespace ndola
+
+/// Metres from the edge of a road to the middle of its footpath, as in web/junctions.js.
+pub const WALK: f32 = 1.8
+
+pub fn walkable(w: Way, side: f32) -> bool {
+    w.rules & (if side > 0.0 { RULE_WALK_LEFT } else { RULE_WALK_RIGHT }) != 0
+}
+
+/// Whether a car can be at a point within the next moments.
+pub fn car_coming(cars: [Car], x: f32, z: f32) -> bool {
+    for k in 0..cars.len() {
+        let c = cars[k]
+        if c.mode == CAR_OFF { continue }
+        let pace = std.f32.hypot(c.vx, c.vz)
+        let d = dist(c.x, c.z, x, z)
+        if d < 5.5 { return true }
+        if pace < 0.8 { continue }
+        let toward = ((x - c.x) * c.vx + (z - c.z) * c.vz) / pace
+        let beside = std.f32.hypot(x - c.x - c.vx / pace * toward, z - c.z - c.vz / pace * toward)
+        if toward > 0.0 && toward < 10.0 + pace * 4.5 && beside < 9.0 { return true }
+    }
+    false
+}
+
+pub fn spawn_ped(mut g: Game, mut p: Ped, nodes: [Node], ways: [Way]) {
+    let .Some(at) = spawn_point(mut g, nodes, 12) else { return }
+    let n = nodes[at.to_u64()]
+    let w = ways[(n.first + roll(mut g, n.count)).to_u64()]
+    let side: f32 = (if roll(mut g, 2) == 0 { 1.0 } else { -1.0 }) * (w.half + WALK)
+    if w.len < 14.0 || !walkable(w, side) { return }
+    let h = heading(nodes, at, w.to)
+    let along = w.len * (0.35 + 0.3 * chance(mut g))
+    p = Ped {
+        x: n.x + h.sin() * along + h.cos() * side, z: n.z + h.cos() * along - h.sin() * side, h, vx: 0.0, vz: 0.0,
+        mode: PED_WALK, t: 0.0, from: at, to: w.to, side, looks: roll(mut g, 4096), phase: chance(mut g) * 6.0,
+    }
+}
+
+/// The road a walker meets first at the end of this one without crossing any: the sharpest turn to
+/// their own side.
+pub fn next_road(nodes: [Node], ways: [Way], from: u32, at: u32, side: f32) -> Option<Way> {
+    let n = nodes[at.to_u64()]
+    let came = heading(nodes, from, at)
+    let sign: f32 = if side < 0.0 { -1.0 } else { 1.0 }
+    let best: Option<Way> = .None
+    let best_turn: f32 = -100.0
+    for i in 0..n.count {
+        let w = ways[(n.first + i).to_u64()]
+        let turn: f32 = if w.to == from { -4.0 } else { wrap_angle(heading(nodes, at, w.to) - came) * sign }
+        if turn > best_turn {
+            best_turn = turn
+            best = .Some(w)
+        }
+    }
+    best
+}
+
+fn turn_back(mut p: Ped) {
+    let k = p.from
+    p.from = p.to
+    p.to = k
+    p.side = -p.side
+}
+
+fn stride(mut p: Ped, pace: f32, dt: f32) {
+    p.x += p.h.sin() * pace * dt
+    p.z += p.h.cos() * pace * dt
+    p.phase += pace * dt * 2.6
+}
+
+pub fn walk_ped(mut g: Game, mut p: Ped, cars: [Car], nodes: [Node], ways: [Way], dt: f32) {
+    if p.mode == PED_DOWN {
+        let keep = std.f32.exp(-3.0 * dt)
+        p.vx = p.vx * keep
+        p.vz = p.vz * keep
+        p.x += p.vx * dt
+        p.z += p.vz * dt
+        p.t -= dt
+        if p.t <= 0.0 {
+            p.mode = PED_FLEE
+            p.t = 3.0
+        }
+        return
+    }
+    if p.mode == PED_FLEE {
+        p.t -= dt
+        if p.t <= 0.0 { p.mode = PED_WALK }
+        p.h = turn_to(p.h, std.f32.atan2(p.x - g.x, p.z - g.z), 9.0 * dt)
+        stride(mut p, 4.6, dt)
+        return
+    }
+    if p.from == p.to { return }
+    let h = heading(nodes, p.from, p.to)
+    let sn = h.sin()
+    let cs = h.cos()
+    let b = nodes[p.to.to_u64()]
+    // How far before the end of the road, and how far to the left of its middle.
+    let back = (b.x - p.x) * sn + (b.z - p.z) * cs
+    let left = (p.x - b.x) * cs - (p.z - b.z) * sn
+    if p.mode == PED_CROSS {
+        let over = if p.side < 0.0 { -1.0 } else { 1.0 }
+        p.h = turn_to(p.h, std.f32.atan2(cs * over, -sn * over), 8.0 * dt)
+        if car_near(cars, p.x + p.h.sin() * 1.7, p.z + p.h.cos() * 1.7) { return }
+        stride(mut p, 1.9, dt)
+        if left * over > p.side * over - 0.3 { p.mode = PED_WALK }
+        return
+    }
+    let next = next_road(nodes, ways, p.from, p.to, p.side)
+    let .Some(w) = next else { return }
+    let sign: f32 = if p.side < 0.0 { -1.0 } else { 1.0 }
+    let side2 = sign * (w.half + WALK)
+    let end = corner(b, h, p.side, heading(nodes, p.to, w.to), side2)
+    let rem = back + (end.x - b.x) * sn + (end.z - b.z) * cs
+    // At a dead end, go round the end of the road.
+    if w.to == p.from { rem += 2.0 }
+    if rem < 0.3 {
+        if walkable(w, side2) || w.len < 9.0 {
+            p.from = p.to
+            p.to = w.to
+            p.side = side2
+        } else {
+            turn_back(mut p)
+        }
+        return
+    }
+    // Sometimes cross to the other side, well away from the corner.
+    if p.t > 0.0 {
+        p.t -= dt
+    } else if back > 9.0 {
+        p.t = 6.0 + chance(mut g) * 18.0
+        let here = way_between(nodes, ways, p.from, p.to) ?? no_way()
+        let on_path = left * sign > p.side * sign - 0.6
+        if g.time > 2.0 && on_path && here.len - back > 9.0 && walkable(here, -p.side) && !car_coming(cars, b.x - sn * back, b.z - cs * back) {
+            p.mode = PED_CROSS
+            p.side = -p.side
+            return
+        }
+    }
+    let look = std.f32.min(2.6, rem + 0.4)
+    let goal = Mark { x: b.x - sn * (back - look) + cs * p.side, z: b.z - cs * (back - look) - sn * p.side }
+    p.h = turn_to(p.h, std.f32.atan2(goal.x - p.x, goal.z - p.z), 6.0 * dt)
+    // Wait at the kerb rather than walk into a car.
+    let fx = p.x + p.h.sin() * 1.0
+    let fz = p.z + p.h.cos() * 1.0
+    if left * sign < p.side * sign - 1.4 && car_near(cars, fx, fz) { return }
+    stride(mut p, 1.35, dt)
+}
+
+fn car_near(cars: [Car], x: f32, z: f32) -> bool {
+    for k in 0..cars.len() {
+        if cars[k].mode == CAR_OFF || dist(cars[k].x, cars[k].z, x, z) > 5.0 { continue }
+        if gap_to_car(cars[k], x, z) < 0.6 { return true }
+    }
+    false
+}

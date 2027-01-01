@@ -1,7 +1,8 @@
 # Ndola Drive
 
-A 3D open-world driving game on the real streets of central Ndola, Zambia. Walk, take a car, carry
-passengers for kwacha, change the radio station and lose the police, through day and night.
+A 3D open-world driving game on the real streets of central Ndola, Zambia. Choose a job (taxi driver,
+bus driver or motorbike rider), earn kwacha, change the radio station and lose the police, through day
+and night.
 
 ![Ndola Drive](screenshot.png)
 
@@ -28,7 +29,8 @@ On Linux, start it from the menu or with `ndola-drive`. It runs offline.
 | Space | | Handbrake |
 | H, R | | Horn, radio station |
 | 1, 2 | | Answer your passenger |
-| Y | City map: click a place for directions | same |
+| 1, 2, 3 | Choose a job on the start screen | same, from the menu |
+| Y | City map: click a place for directions; mouse wheel or + and − to zoom, drag to move | same |
 | T or Esc | Menu: main menu, exit, sound, picture | same |
 | K | All keys | same |
 | N | Skip two hours | same |
@@ -37,6 +39,15 @@ On Linux, start it from the menu or with `ndola-drive`. It runs offline.
 Directions show the next turn, a line on the map and arrows on the road. They follow one-way streets
 and find a new way when you leave the route. A job gives directions by itself; a place you pick on the
 map comes first until you reach it or clear it.
+
+## On the road
+
+Traffic keeps left, stops at robots and stop lines, gives way at side roads and roundabouts, slows for
+humps, and indicates before it turns or overtakes. People walk on the footpath and cross when it is
+clear. Your own indicators come on by themselves: for the next turn on your route, or when you steer.
+
+OpenStreetMap shows Ndola's roundabouts, but not its robots or humps. `web/junctions.js` puts robots
+where the busiest roads cross, and humps near schools and in side streets, so their places are a guess.
 
 Touch screens and gamepads work too.
 
@@ -56,7 +67,8 @@ cd ndola
 blood test
 blood build ndola.root --emit cdylib --target wasm32-unknown-unknown -o web/sim.wasm
 node tools/soak.mjs                       # plays the simulation on the real map
-node --test tools/route_test.mjs tools/stops_test.mjs          # directions, passengers and the key guide
+node --test tools/*_test.mjs               # directions, stops, junctions, traffic and the key guide
+node tools/traffic_probe.mjs              # measures the traffic at every landmark
 
 python3 -m http.server -d web 8000        # play at http://localhost:8000
 

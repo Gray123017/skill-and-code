@@ -78,6 +78,8 @@ export class Sound {
     if (bits & (EV.ENTER | EV.EXIT)) { this.burst('lowpass', 700, 1, t, 0.12, 0.5); this.tone('sine', 105, t + 0.02, 0.13, 0.5, this.fx, 60); if (bits & EV.ENTER) for (let i = 0; i < 5; i++) this.burst('bandpass', 420, 4, t + 0.35 + i * 0.09, 0.07, 0.4); }
     if (bits & EV.PICKUP) [72, 76, 79].forEach((n, i) => this.tone('triangle', note(n), t + i * 0.09, 0.3, 0.2));
     if (bits & EV.PAID) [72, 76, 79, 84, 88].forEach((n, i) => { this.tone('triangle', note(n), t + i * 0.075, 0.45, 0.22); this.tone('sine', note(n + 12), t + i * 0.075, 0.3, 0.08); });
+    if (bits & EV.HUMP) { this.tone('sine', 95, t, 0.16, 0.5, this.fx, 42); this.tone('sine', 80, t + 0.13, 0.14, 0.35, this.fx, 38); }
+    if (bits & EV.STOP) { this.tone('square', 660, t, 0.08, 0.06); if (game.paid) [72, 76, 79].forEach((n, i) => this.tone('triangle', note(n), t + 0.1 + i * 0.07, 0.35, 0.2)); }
     if (bits & EV.LATE) [67, 63, 58].forEach((n, i) => this.tone('sawtooth', note(n), t + i * 0.17, 0.3, 0.1));
     if (bits & EV.STAR) { this.tone('square', 880, t, 0.1, 0.1); this.tone('square', 1175, t + 0.11, 0.2, 0.1); }
     if (bits & (EV.KO | EV.ARREST)) { [45, 48, 52].forEach((n) => this.tone('sawtooth', note(n), t, 2.4, 0.11, this.fx, note(n - 5))); this.tone('sine', 60, t, 1.6, 0.6, this.fx, 28); }

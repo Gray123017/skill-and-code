@@ -2,8 +2,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from './vendor/jsm/utils/BufferGeometryUtils.js';
 import * as T from './textures.js';
-import { bodies } from './bodywork.js';
-import { CAR, PED, MODE, N_CARS, N_PEDS } from './sim.js';
+import { bodies, rider } from './bodywork.js';
+import { humpHeight } from './junctions.js';
+import { KIND, CAR, PED, MODE, N_CARS, N_PEDS } from './sim.js';
 
 const PAINT = [0xb3202a, 0xe9e9e6, 0x1d2a44, 0x9aa1a6, 0x17181a, 0x2f6d4d, 0xc79a3b, 0x3d74a8];
 
@@ -25,6 +26,13 @@ export class Cars {
     this.tail = new THREE.MeshStandardMaterial({ color: 0xc01812, emissive: 0xff0a04, emissiveIntensity: 0.3, roughness: 0.25 });
     this.kinds = models().map((m) => ({ m, parts: [make(m.body, paint), make(m.glass, glass), make(m.trim, trim), make(m.head, this.head, N_CARS, false), make(m.tail, this.tail, N_CARS, false), make(m.chrome, chrome, N_CARS, false)] }));
     const tyre = new THREE.TorusGeometry(0.24, 0.1, 10, 24).rotateY(Math.PI / 2).scale(1.15, 1, 1);
+    // Indicators: amber lamps at the corners. Left is +x in a car's own space.
+    const pods = (m, s) => join(m.lamps.map(([x, y, z], i) => new THREE.SphereGeometry(0.5, 12, 8).scale(i ? 0.1 : 0.16, 0.09, 0.14).translate(x * s, y, z + (i ? -0.05 : 0.05))));
+    for (const k of this.kinds) k.blink = [1, -1].map((s) => make(pods(k.m, s), new THREE.MeshBasicMaterial({ color: 0xffffff }), N_CARS, false));
+    const man = rider(), wear = (list, m) => make(join(list), m, N_CARS);
+    this.rider = [wear(man.cloth, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 })), wear(man.dark, new THREE.MeshStandardMaterial({ color: 0x20242c, roughness: 0.9 })), wear(man.helmet, new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.25, clearcoat: 1 })), wear(man.visor, new THREE.MeshStandardMaterial({ color: 0x08090a, roughness: 0.1 }))];
+    const name = document.createElement('canvas'); name.width = 256; name.height = 64; const pen = name.getContext('2d'); pen.fillStyle = '#ffd21f'; pen.fillRect(0, 0, 256, 64); pen.fillStyle = '#111'; pen.font = '900 52px Archivo, sans-serif'; pen.textAlign = 'center'; pen.textBaseline = 'middle'; pen.fillText('TAXI', 128, 35);
+    this.taxiSign = new THREE.MeshStandardMaterial({ map: T.texture(name, true, false), emissive: 0xffffff, emissiveMap: T.texture(name, true, false), emissiveIntensity: 0.1, roughness: 0.4 }); this.signs = make(new THREE.BoxGeometry(0.62, 0.17, 0.2).translate(0, 1.56, -0.35), this.taxiSign, N_CARS, false);
     this.plates = make(join([box(0.46, 0.12, 0.02, 0, 0.6, 0)]), new THREE.MeshStandardMaterial({ color: 0xe9b92f, roughness: 0.6 }), N_CARS, false);
     this.tyres = make(tyre, new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.95 }), N_CARS * 4);
     const spokes = [new THREE.CylinderGeometry(0.21, 0.21, 0.13, 20).rotateZ(Math.PI / 2)];
@@ -42,21 +50,28 @@ export class Cars {
   }
 
   update(sim, t, dt, dark, time) {
-    const count = this.kinds.map(() => 0), { o, pose } = this; let wheels = 0, shades = 0, beams = 0, police = 0;
+    const count = this.kinds.map(() => 0), { o, pose } = this; let wheels = 0, shades = 0, beams = 0, police = 0, riders = 0, taxis = 0; const { humps } = sim.plan;
     for (let i = 0; i < N_CARS; i++) {
       const mode = sim.car(i, CAR.mode); if (mode === MODE.OFF) continue;
-      const kind = Math.min(4, sim.car(i, CAR.kind)), { m, parts } = this.kinds[kind], speed = sim.car(i, CAR.speed), steer = sim.car(i, CAR.steer), n = count[kind]++;
+      const kind = Math.min(6, sim.car(i, CAR.kind)), bike = kind === KIND.BIKE, { m, parts } = this.kinds[kind], speed = sim.car(i, CAR.speed), steer = sim.car(i, CAR.steer), n = count[kind]++;
       sim.pose('cars', i, t, pose);
       const k = 1 - Math.exp(-7 * dt), pull = dt > 0 ? (speed - this.last[i]) / dt : 0; this.last[i] = speed;
       this.pitch[i] += (THREE.MathUtils.clamp(-pull * 0.0035, -0.05, 0.05) - this.pitch[i]) * k;
-      this.roll[i] += (THREE.MathUtils.clamp(-steer * speed * 0.0035, -0.07, 0.07) - this.roll[i]) * k;
+      this.roll[i] += ((bike ? THREE.MathUtils.clamp(steer * speed * 0.045, -0.55, 0.55) : THREE.MathUtils.clamp(-steer * speed * 0.0035, -0.07, 0.07)) - this.roll[i]) * k;
+      // Ride over the humps, front wheels first.
+      const sn = Math.sin(pose.h), cs = Math.cos(pose.h), front = humpHeight(humps, pose.x + sn * m.wheels[1], pose.z + cs * m.wheels[1]), rear = humpHeight(humps, pose.x + sn * m.wheels[0], pose.z + cs * m.wheels[0]), climb = Math.atan2(rear - front, m.wheels[1] - m.wheels[0]);
       this.spin[i] = (this.spin[i] + speed * dt / 0.34) % (Math.PI * 2);
-      o.rotation.set(this.pitch[i], pose.h, this.roll[i], 'YXZ'); o.position.set(pose.x, Math.sin(time * 9 + i) * Math.min(0.006, Math.abs(speed) * 0.0006), pose.z); o.scale.setScalar(1); o.updateMatrix();
+      o.rotation.set(this.pitch[i] + climb, pose.h, this.roll[i] - (bike && mode === MODE.PARKED ? 0.16 : 0), 'YXZ'); o.position.set(pose.x, (front + rear) / 2 + Math.sin(time * 9 + i) * Math.min(0.006, Math.abs(speed) * 0.0006), pose.z); o.scale.setScalar(1); o.updateMatrix();
       for (const p of parts) p.setMatrixAt(n, o.matrix);
+      // A wanted player has other worries, but everybody else shows where they are going.
+      const signal = i === sim.game.car && sim.game.in_car ? sim.game.signal : sim.car(i, CAR.signal), lit = Math.floor(time * 2.9 + i * 0.37) % 2 === 0;
+      this.kinds[kind].blink.forEach((b, q) => { b.setMatrixAt(n, o.matrix); b.setColorAt(n, this.colour.set(0xff8a00).multiplyScalar(mode !== MODE.PARKED && lit && signal === q + 1 ? 7 : 0.45)); });
+      if (bike && (mode === MODE.TRAFFIC || mode === MODE.PLAYER)) { for (const r of this.rider) r.setMatrixAt(riders, o.matrix); this.rider[0].setColorAt(riders, this.colour.set(CLOTH[sim.car(i, CAR.paint)])); this.rider[2].setColorAt(riders++, this.colour.set(PAINT[(sim.car(i, CAR.paint) + 2) % 8])); }
+      if (kind === KIND.TAXI) this.signs.setMatrixAt(taxis++, o.matrix);
       this.shades.setMatrixAt(shades++, o.matrix);
       this.plates.setMatrixAt(shades - 1, o.matrix.clone().multiply(new THREE.Matrix4().makeTranslation(0, m.plate[0] - 0.6, m.plate[1])));
       const hurt = THREE.MathUtils.clamp(sim.car(i, CAR.hp) / 100, 0, 1);
-      this.colour.set(kind === 3 ? 0xf2f3f4 : kind === 1 ? 0x2c62b0 : PAINT[sim.car(i, CAR.paint) % 8]).multiplyScalar(0.35 + 0.65 * hurt);
+      this.colour.set(kind === 3 ? 0xf2f3f4 : kind === 1 ? 0x2c62b0 : kind === KIND.TAXI ? 0xf4f2ea : PAINT[sim.car(i, CAR.paint) % 8]).multiplyScalar(0.35 + 0.65 * hurt);
       parts[0].setColorAt(n, this.colour);
       parts[4].setColorAt(n, this.colour.setScalar(pull < -3 || (mode === MODE.PLAYER && speed < 0.3) ? 1 : 0.5));
       if (kind === 3 && police < 8) {
@@ -67,13 +82,13 @@ export class Cars {
       }
       if (dark > 0.05 && mode !== MODE.PARKED) this.beams.setMatrixAt(beams++, o.matrix);
       const body = o.matrix.clone(), w = m.half - 0.1;
-      for (const [sx, sz] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+      for (const [sx, sz] of bike ? [[0, 1], [0, -1]] : [[1, 1], [-1, 1], [1, -1], [-1, -1]]) {
         o.position.set(sx * w, 0.34, m.wheels[sz > 0 ? 1 : 0]); o.rotation.set(0, sz > 0 ? -steer * 0.5 : 0, 0); o.updateMatrix();
         const mat = body.clone().multiply(o.matrix).multiply(new THREE.Matrix4().makeRotationX(this.spin[i]));
         this.tyres.setMatrixAt(wheels, mat); this.rims.setMatrixAt(wheels++, mat);
       }
     }
-    this.kinds.forEach((k, i) => k.parts.forEach((p) => done(p, count[i])));
+    this.kinds.forEach((k, i) => [...k.parts, ...k.blink].forEach((p) => done(p, count[i]))); for (const r of this.rider) done(r, riders); done(this.signs, taxis); this.taxiSign.emissiveIntensity = 0.1 + dark * 1.4;
     done(this.tyres, wheels); done(this.rims, wheels); done(this.beams, beams); done(this.shades, shades); done(this.plates, shades); done(this.band, police); this.bars.forEach((b) => done(b, police));
     for (let i = police; i < 6; i++) this.sprites[i].visible = false;
     this.head.emissiveIntensity = 0.1 + dark * 6; this.tail.emissiveIntensity = 0.3 + dark * 0.75; this.beam.opacity = dark * 0.5;
@@ -133,7 +148,7 @@ export class People {
     for (let i = 0; i < N_PEDS; i++) {
       const mode = sim.ped(i, PED.mode); if (!mode) { this.fall[i + 1] = 0; continue; }
       sim.pose('peds', i, t, pose); this.fall[i + 1] += ((mode === 3 ? 1 : 0) - this.fall[i + 1]) * Math.min(1, dt * 7);
-      this.place(n++, pose.x, pose.z, pose.h, sim.ped(i, PED.phase), mode === 2 ? 4.6 : mode === 3 ? 0 : 1.35, sim.ped(i, PED.looks), this.fall[i + 1], false);
+      this.place(n++, pose.x, pose.z, pose.h, sim.ped(i, PED.phase), mode === 2 ? 4.6 : mode === 3 ? 0 : mode === 4 ? 1.9 : 1.35, sim.ped(i, PED.looks), this.fall[i + 1], false);
     }
     // The next passenger waits at the stop, and looks round for the car.
     const stop = g.job === 1 && sim.stops[g.job_from]; if (stop) this.place(n++, stop.waitX, stop.waitZ, stop.h + Math.sin(time * 0.5) * 0.5, time * 1.4, 0, 11 + g.job_from * 37 + g.jobs_done * 53, 0, false);

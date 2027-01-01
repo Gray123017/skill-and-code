@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import * as T from './textures.js';
 import { placeStops } from './stops.js';
+import { Furniture } from './furniture.js';
 import { mergeGeometries } from './vendor/jsm/utils/BufferGeometryUtils.js';
 
 const CHUNK = 260;
@@ -174,7 +175,8 @@ function groundMask(map) {
   return { t, hw, hh };
 }
 
-export function buildCity(map, scene) {
+/** `plan` is what junctions.js found out about the roads. */
+export function buildCity(map, scene, plan) {
   const group = new THREE.Group(), glow = T.glow(), night = [];
   scene.add(group);
 
@@ -238,9 +240,11 @@ export function buildCity(map, scene) {
   mesh.build(mats, group);
   shelters(placeStops(map), group, night);
 
-  const trees = new Trees(map, group), lamps = new Lamps(map, group, glow);
+  const furniture = new Furniture(plan, group);
+
+  const trees = new Trees(map, group, plan), lamps = new Lamps(map, group, glow);
   return {
-    update(x, z, dark, time, reach) { trees.update(x, z, time, reach); lamps.update(x, z, dark, reach); for (const [m, k] of night) m.emissiveIntensity = dark * k; },
+    update(x, z, dark, time, reach, light) { furniture.update(light); trees.update(x, z, time, reach); lamps.update(x, z, dark, reach); for (const [m, k] of night) m.emissiveIntensity = dark * k; },
     glow,
   };
 }
@@ -265,12 +269,12 @@ function shelters(stops, group, night) {
 
 /** Trees near the player, as instances of three models. */
 class Trees {
-  constructor(map, group) {
+  constructor(map, group, plan) {
     this.time = { value: 0 }; this.at = [1e9, 1e9]; this.all = [[], [], []]; this.kinds = [];
     const rnd = T.random(808), N = 1500;
     const stops = placeStops(map);
     for (let i = 0; i < map.trees.length; i += 2) {
-      if (stops.some((s) => Math.hypot(map.trees[i] * M - s.x, map.trees[i + 1] * M - s.z) < 5.5)) { rnd(); rnd(); rnd(); continue; }
+      if (stops.some((s) => Math.hypot(map.trees[i] * M - s.x, map.trees[i + 1] * M - s.z) < 5.5) || plan.lights.some((s) => Math.hypot(map.trees[i] * M - s.x, map.trees[i + 1] * M - s.z) < 9) || plan.rings.some((r) => Math.hypot(map.trees[i] * M - r.x, map.trees[i + 1] * M - r.z) < r.r + 1)) { rnd(); rnd(); rnd(); continue; }
       const k = rnd(), kind = k < 0.62 ? 0 : k < 0.88 ? 1 : 2;
       this.all[kind].push([map.trees[i] * M, map.trees[i + 1] * M, 0.75 + rnd() * 0.65, rnd() * 6.28]);
     }

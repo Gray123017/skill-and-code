@@ -4,7 +4,8 @@ import { EffectComposer } from './vendor/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from './vendor/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from './vendor/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from './vendor/jsm/postprocessing/OutputPass.js';
-import { Sim, STEP, EV, CAR, MODE, turn } from './sim.js';
+import { Sim, STEP, EV, CAR, MODE, ROLE, KIND, turn } from './sim.js';
+import { ROLES } from './roles.js';
 import { buildCity } from './city.js';
 import { Cars, People } from './actors.js';
 import { Heaven } from './sky.js';
@@ -42,7 +43,7 @@ async function boot() {
 
   const renderer = new THREE.WebGLRenderer({ canvas: $('view'), antialias: false, powerPreference: 'high-performance' });
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; renderer.info.autoReset = false;
-  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(62, 1, 0.25, 7000), heaven = new Heaven(scene, renderer), city = buildCity(map, scene);
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(62, 1, 0.25, 7000), heaven = new Heaven(scene, renderer), city = buildCity(map, scene, sim.plan);
   await progress(0.7, 'Filling the streets');
   lap('city');
   const cars = new Cars(scene, city.glow), people = new People(scene), sound = new Sound(), hud = new Hud(map, sim), rider = new Passenger(STATIONS.slice(0, 3));
@@ -70,21 +71,32 @@ async function boot() {
   addEventListener('resize', resize);
   const setQuality = (l, isAuto) => { level = clamp(l, 0, 3); auto = isAuto; resize(); };
   $('quality').onchange = (e) => { const v = e.target.value; v === 'auto' ? setQuality(2, true) : setQuality(Number(v), false); save(); };
-  const save = () => { const s = { money: g.money, jobs: g.jobs_done, volume: sound.volume, music: sound.music, station: sound.station }; if (!auto) s.quality = level; store.set(s); };
+  const save = () => { const s = { money: g.money, jobs: g.jobs_done, role: g.role, volume: sound.volume, music: sound.music, station: sound.station }; if (!auto) s.quality = level; store.set(s); };
   sound.volume = saved.volume ?? 0.8; sound.music = saved.music ?? 0.6; sound.station = saved.station ?? 0;
   $('volume').value = sound.volume; $('music').value = sound.music; $('volume').oninput = (e) => { sound.setVolume(Number(e.target.value)); save(); }; $('music').oninput = (e) => { sound.music = Number(e.target.value); save(); };
 
-  // A new game starts outside the Civic Centre, beside a parked car.
+  // A new game starts outside the Civic Centre, in the vehicle that goes with the job.
   const start = map.marks[2], near = map.links.map(([a, b, half]) => { const ax = map.nodes[a * 2] / 10, az = map.nodes[a * 2 + 1] / 10, bx = map.nodes[b * 2] / 10, bz = map.nodes[b * 2 + 1] / 10; return { x: (ax + bx) / 2, z: (az + bz) / 2, h: Math.atan2(bx - ax, bz - az), half: half / 10, len: Math.hypot(bx - ax, bz - az) }; }).filter((l) => l.len > 25).sort((a, b) => Math.hypot(a.x - start.x / 10, a.z - start.z / 10) - Math.hypot(b.x - start.x / 10, b.z - start.z / 10))[0];
   const side = near.half + 1.3, lx = Math.cos(near.h), lz = -Math.sin(near.h);
-  Object.assign(g, { x: near.x + lx * (side + 3), z: near.z + lz * (side + 3), h: near.h, hp: 100, money: saved.money ?? 0, jobs_done: saved.jobs ?? 0, seed: (Date.now() & 0x7fffffff) || 1 });
-  sim.setCar(45 - 13, { x: near.x + lx * side, z: near.z + lz * side, h: near.h, hp: 100, kind: 4, paint: 0, mode: MODE.PARKED });
+  Object.assign(g, { x: near.x + lx * (side + 3), z: near.z + lz * (side + 3), h: near.h, hp: 100, money: saved.money ?? 0, jobs_done: saved.jobs ?? 0, role: [0, 1, 2].includes(saved.role) ? saved.role : 0, seed: (Date.now() & 0x7fffffff) || 1 });
+  const OWN = 45 - 13; // a slot of the parked cars, which the simulation never clears while `own` names it
+  /** Puts the player at the wheel of the vehicle for a job, where they are or at the kerb of the nearest road. */
+  const startJob = (role) => {
+    if (g.in_car) sim.setCar(g.car, { mode: MODE.PARKED, vx: 0, vz: 0, speed: 0 });
+    const p = hud.route.link(g.x, g.z, g.h).l, q = hud.route.snap(g.x, g.z), out = p.half + 1.15, h = p.h, x = q.x + Math.cos(h) * out, z = q.z - Math.sin(h) * out;
+    for (let i = 0; i < 46; i++) if (i !== OWN && sim.car(i, CAR.mode) && Math.hypot(sim.car(i, CAR.x) - x, sim.car(i, CAR.z) - z) < 8) sim.setCar(i, { mode: MODE.OFF });
+    sim.setCar(OWN, { x, z, h, vx: 0, vz: 0, speed: 0, steer: 0, stun: 0, stuck: 0, hp: 100, kind: ROLES[role].kind, paint: ROLES[role].paint, mode: MODE.PLAYER, signal: 0, go: 0, passing: 0 });
+    Object.assign(g, { role, own: OWN + 1, in_car: 1, car: OWN, x, z, h, speed: 0, job: 0, aboard: 0 }); rider.leave(); yaw = h; settle = true;
+  };
+  sim.setCar(OWN, { x: near.x + lx * side, z: near.z + lz * side, h: near.h, hp: 100, kind: KIND.TAXI, paint: 0, mode: MODE.PARKED });
 
   // Controls: keyboard, mouse, touch and gamepad.
   const keys = new Set(), touch = { x: 0, y: 0, gas: 0, brake: 0, hand: 0, run: 0 }; let enter = false, playing = false, started = false, paused = false, guiding = false, crash = 0, yaw = near.h, pitch = 0.2, looked = 0, horn = false, hour = 16.4, throttle = 0;
   const pad = { x: 0, y: 0, gas: 0, brake: 0, hand: 0, run: 0, last: [] };
   const radio = () => { sound.station = (sound.station + 1) % 4; if (g.in_car) hud.say(STATIONS[sound.station], '', 2); save(); };
   const free = () => { keys.clear(); horn = false; document.exitPointerLock?.(); };
+  let choosing = false; const view0 = () => (playing ? $('resume') : $('play'));
+  const choose = (on) => { choosing = on; $('roles').hidden = !on; free(); if (on) $('rolelist').children[g.role].focus(); else view0().focus(); };
   const pause = (on) => { if (!playing) return; if (on && hud.big) bigmap(); paused = on; $('pause').hidden = !on; document.body.classList.toggle('paused', on); free(); if (on) { save(); $('resume').focus(); } else view.focus(); };
   const guide = (on) => { guiding = on; $('guide').hidden = !on; free(); if (on) $('guideclose').focus(); else (playing ? (paused ? $('resume') : view) : $('play')).focus(); };
   // The city waits while the map is open, so there is time to choose.
@@ -97,9 +109,10 @@ async function boot() {
   const MENU_KEYS = ['Escape', 'KeyP', 'KeyT', 'KeyK'];
   addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.altKey || e.metaKey) return;
+    if (choosing) { const k = ['Digit1', 'Digit2', 'Digit3'].indexOf(e.code); if (k >= 0) take(k); else if (e.code === 'Escape') choose(false); return; }
     if (guiding) { if (['Escape', 'KeyK'].includes(e.code)) guide(false); return; }
     if (!playing) { if (e.code === 'KeyK' && document.body.classList.contains('ready')) guide(true); return; }
-    if (/^(INPUT|SELECT)$/.test(e.target.tagName) && e.code !== 'Escape') return; if (paused && !MENU_KEYS.includes(e.code)) return; if (hud.big && !MENU_KEYS.includes(e.code) && e.code !== 'KeyY') return;
+    if (/^(INPUT|SELECT)$/.test(e.target.tagName) && e.code !== 'Escape') return; if (paused && !MENU_KEYS.includes(e.code)) return; if (hud.big && ['Equal', 'NumpadAdd', 'Minus', 'NumpadSubtract'].includes(e.code)) { zoomMap(/Equal|Add/.test(e.code) ? 1.6 : 1 / 1.6); return; } if (hud.big && !MENU_KEYS.includes(e.code) && e.code !== 'KeyY') return;
     if (/^(Arrow|Space|Tab|Enter)/.test(e.code)) e.preventDefault(); if (!e.repeat) action[e.code]?.(); keys.add(e.code);
   });
   addEventListener('keyup', (e) => keys.delete(e.code)); addEventListener('blur', () => { keys.clear(); if (playing && !paused && !guiding) pause(true); }); addEventListener('pagehide', save);
@@ -114,9 +127,23 @@ async function boot() {
   const hold = (id, on, off = () => {}) => { const b = $(id); b.addEventListener('pointerdown', (e) => { e.preventDefault(); b.setPointerCapture(e.pointerId); on(); }); for (const n of ['pointerup', 'pointercancel']) b.addEventListener(n, off); };
   hold('tgas', () => { touch.gas = touch.run = 1; }, () => { touch.gas = touch.run = 0; }); hold('tbrake', () => { touch.brake = 1; }, () => { touch.brake = 0; }); hold('thand', () => { touch.hand = 1; }, () => { touch.hand = 0; }); hold('tdoor', () => { enter = true; }); hold('thorn', () => { horn = true; }, () => { horn = false; }); hold('tradio', radio); hold('tmap', bigmap); hold('tpause', () => pause(true));
   if (matchMedia('(pointer: coarse)').matches) document.body.classList.add('touch');
-  $('mapclose').onclick = bigmap; $('mapclear').onclick = () => { hud.picked = null; showMap(); }; $('bigmap').onclick = (e) => { const p = hud.spot(e); hud.pick(p.x, p.z, 16 * p.px); showMap(); };
+  $('mapclose').onclick = bigmap; $('mapclear').onclick = () => { hud.picked = null; showMap(); }; 
+  // The big map: the wheel or two fingers zoom, dragging moves it, and a click without a drag picks a place.
+  const zoomMap = (by, e) => { hud.zoom(by, e); showMap(); }, fingers = new Map(); let dragged = false, spread = 0;
+  const findMe = () => { hud.view.scale = Math.max(5, hud.view.scale); hud.pan(g.x - hud.view.x, g.z - hud.view.z); showMap(); };
+  $('zoomin').onclick = () => zoomMap(1.6); $('zoomout').onclick = () => zoomMap(1 / 1.6); $('findme').onclick = findMe;
+  { const m = $('bigmap'), lift = (e) => { fingers.delete(e.pointerId); spread = 0; };
+    m.addEventListener('wheel', (e) => { e.preventDefault(); zoomMap(Math.exp(-Math.max(-120, Math.min(120, e.deltaY * (e.deltaMode ? 30 : 1))) * 0.0028), e); }, { passive: false });
+    m.onpointerdown = (e) => { if (!fingers.size) dragged = false; fingers.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY }); m.setPointerCapture(e.pointerId); };
+    m.onpointermove = (e) => {
+      const f = fingers.get(e.pointerId); if (!f) return; const dx = e.clientX - f.x, dy = e.clientY - f.y; f.x = e.clientX; f.y = e.clientY;
+      if (fingers.size > 1) { const [a, b] = [...fingers.values()], d = Math.hypot(a.x - b.x, a.y - b.y); dragged = true; if (spread) zoomMap(d / spread, { clientX: (a.x + b.x) / 2, clientY: (a.y + b.y) / 2 }); spread = d; return; }
+      if (Math.hypot(e.clientX - f.sx, e.clientY - f.sy) > 6) dragged = true; if (dragged) { const s = hud.scale(); hud.pan(-dx / s, -dy / s); showMap(); }
+    };
+    m.onpointercancel = lift; m.onpointerup = lift; m.onclick = (e) => { if (dragged) return; const p = hud.spot(e); hud.pick(p.x, p.z, 16 * p.px); showMap(); }; }
   $('places').append(...[...map.marks].sort((a, b) => a.n.localeCompare(b.n)).map((m) => { const b = document.createElement('button'); b.textContent = m.n; b.onclick = () => { hud.picked = { x: m.rx / 10, z: m.rz / 10, name: m.n }; showMap(); }; return b; })); addEventListener('resize', () => { if (hud.big) showMap(); });
-  drawGuide($('guidelist')); $('guideclose').onclick = () => guide(false); for (const id of ['keys', 'titlekeys']) $(id).onclick = () => guide(true); $('tomenu').onclick = () => mainMenu(); for (const id of ['exit', 'titleexit']) $(id).onclick = exit;
+  drawGuide($('guidelist')); $('guideclose').onclick = () => guide(false); for (const id of ['keys', 'titlekeys']) $(id).onclick = () => guide(true); $('tomenu').onclick = () => mainMenu(); $('newjob').onclick = () => choose(true); $('roleback').onclick = () => choose(false); $('fetch').onclick = () => { pause(false); startJob(g.role); hud.say('Here it is', `Your ${ROLES[g.role].vehicle} is ready`); };
+  $('rolelist').append(...ROLES.map((r, i) => { const b = document.createElement('button'), t = document.createElement('b'), d = document.createElement('span'), k = document.createElement('kbd'); k.textContent = i + 1; t.textContent = r.title; d.textContent = r.text; b.append(k, t, d); b.onclick = () => take(i); return b; })); for (const id of ['exit', 'titleexit']) $(id).onclick = exit;
   $('resume').onclick = () => pause(false); $('full').onclick = () => { (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.())?.catch?.(() => {}); };
   $('reset').onclick = () => { g.money = 0; g.jobs_done = 0; save(); pause(false); hud.say('New start', 'Your money is back to K0'); };
 
@@ -126,6 +153,13 @@ async function boot() {
     Object.assign(pad, { x: dead(p.axes[0] ?? 0), y: -dead(p.axes[1] ?? 0), gas: b(7), brake: b(6), hand: b(0), run: b(0) }); const rx = dead(p.axes[2] ?? 0), ry = dead(p.axes[3] ?? 0); if (rx || ry) look(rx * dt * 900, ry * dt * 700);
     if (hit(3)) enter = true; if (hit(12)) reply(0); if (hit(13)) reply(1); if (hit(9)) guiding ? guide(false) : pause(!paused); if (hit(8)) bigmap(); if (hit(15)) radio(); pad.last = p.buttons.map((q) => q.value > 0.5);
   }
+
+  // The player's indicators come on by themselves: for the next turn on the route, or when the wheel is over.
+  let held2 = 0; const signal = () => {
+    if (!g.in_car) { g.signal = 0; return; } const pace = Math.abs(g.speed), n = hud.route.goal ? hud.route.next() : null, steer = sim.car(g.car, CAR.steer);
+    const want = n && n.at >= 0 && n.distance < 38 && (n.kind === 'left' || n.kind === 'right') ? (n.kind === 'left' ? 1 : 2) : pace > 1.5 && pace < 13 && Math.abs(steer) > 0.55 ? (steer < 0 ? 1 : 2) : 0;
+    if (want) { g.signal = want; held2 = clock + 0.9; } else if (clock > held2) g.signal = 0;
+  };
 
   const key = (...k) => (k.some((c) => keys.has(c)) ? 1 : 0);
   function input() {
@@ -139,10 +173,12 @@ async function boot() {
     sound.events(e, g);
     if (e & EV.CRASH) crash = Math.max(crash, g.hit); if (e & EV.CRASH) shake = Math.min(1, shake + g.hit * 0.03);
     if (e & EV.ENTER) hud.say(STATIONS[sound.station], 'R changes the station', 3);
-    if (e & EV.PICKUP) hud.say('Passenger on board', `Get to ${map.marks[g.job_to].n} before the time runs out`); if (e & EV.PICKUP) rider.board(map.marks[g.job_to].n, sound.station);
-    if (e & EV.PAID) { const extra = rider.arrive(g.paid); g.money += extra; hud.say(`+K${Math.round(g.paid) + extra}`, extra ? `${rider.name} enjoyed the ride and added K${extra}` : 'Fare and tip paid'); save(); }
+    if (e & EV.PICKUP) { const bike = g.role === ROLE.BIKE; hud.say(bike ? 'Parcel on board' : 'Passenger on board', `Get to ${map.marks[g.job_to].n} before the time runs out`); if (!bike) rider.board(map.marks[g.job_to].n, sound.station); }
+    if (e & EV.STOP) { const off = g.got_off, on = g.got_on; hud.say(off ? `+K${Math.round(g.paid)}` : 'All aboard', `${off ? `${off} got off, ` : ''}${on} got on. Next stop: ${map.marks[g.job_to].n}`); save(); }
+    if (e & EV.HUMP) { shake = Math.min(1, shake + 0.25); }
+    if (e & EV.PAID) { const extra = rider.aboard ? rider.arrive(g.paid) : 0; g.money += extra; hud.say(`+K${Math.round(g.paid) + extra}`, extra ? `${rider.name} enjoyed the ride and added K${extra}` : g.role === ROLE.BIKE ? 'Parcel delivered' : 'Fare and tip paid'); save(); }
     if (e & (EV.LATE | EV.KO | EV.ARREST)) rider.leave();
-    if (e & EV.LATE) hud.say('Too slow', 'Your passenger got out without paying');
+    if (e & EV.LATE) hud.say('Too slow', g.role === ROLE.BIKE ? 'The customer sent the parcel back' : 'Your passenger got out without paying');
     if (e & EV.STAR) hud.say('Police are after you', 'Get out of sight to lose them', 3);
     if (e & EV.KO) hud.say('Knocked out', 'You are going to Ndola Central Hospital');
     if (e & EV.ARREST) { hud.say('Arrested', `The fine is K${Math.round(g.paid)}`); save(); }
@@ -164,11 +200,11 @@ async function boot() {
   let last = performance.now(), left = 0, slow = 0, frames = 0, watched = 0, clock = 0, dark = 0;
   function frame(now) {
     requestAnimationFrame(frame); const real = (now - last) / 1000, dt = Math.min(0.1, real); last = now; readPad(dt);
-    const still = paused || guiding || hud.big;
+    const still = paused || guiding || choosing || hud.big;
     if (!still) {
       left += dt; clock += dt; if (started && !playing) left = 0; while (left >= STEP) { const [ix, iz, b] = playing ? input() : [0, 0, 0]; const e = sim.step(ix, iz, b); if (e && playing) onEvents(e); left -= STEP; }
       const t = left / STEP; hour = (hour + dt / 60) % 24; cameraMove(dt, t); dark = heaven.update(hour, pose.x + Math.sin(yaw) * 25, pose.z + Math.cos(yaw) * 25, camera);
-      renderer.toneMappingExposure = 0.8 + dark * 0.3 - 0.2 * heaven.noon; city.update(pose.x, pose.z, dark, clock, QUALITY[level].reach); cars.update(sim, t, dt, dark, clock); people.update(sim, t, dt, clock);
+      renderer.toneMappingExposure = 0.8 + dark * 0.3 - 0.2 * heaven.noon; city.update(pose.x, pose.z, dark, clock, QUALITY[level].reach, (phase, side) => sim.light(phase, side)); signal(); cars.update(sim, t, dt, dark, clock); people.update(sim, t, dt, clock);
       const goal = playing ? hud.target() : null; // The glow is a mark to see from afar. Close up the stop itself shows the place, and the glow would hide it.
       beacon.visible = !!goal && Math.hypot(goal.rx / 10 - pose.x, goal.rz / 10 - pose.z) > 22; if (goal) { beacon.position.set(goal.rx / 10, 0, goal.rz / 10); beacon.material.uniforms.t.value = clock; }
       lamp.intensity = g.in_car ? dark * 48 : 0; lamp.position.set(pose.x + Math.sin(pose.h) * 2.1, 0.95, pose.z + Math.cos(pose.h) * 2.1); lamp.target.position.set(pose.x + Math.sin(pose.h) * 22, 0.1, pose.z + Math.cos(pose.h) * 22);
@@ -185,9 +221,12 @@ async function boot() {
   for (let i = 0; i < 90; i++) sim.step(0, 0, 0);
   lap('ready');
   requestAnimationFrame(frame); await progress(1, ''); document.body.classList.add('ready'); $('play').disabled = false; $('play').focus();
-  $('play').onclick = () => { sound.start(); playing = true; yaw = g.h; pitch = 0.2; settle = true; document.body.classList.add('playing'); $('title').hidden = true; view.focus(); if (!started) hud.say('Welcome to Ndola', 'Press F beside a car to get in', 6); started = true; };
+  const begin = () => { sound.start(); playing = true; yaw = g.h; pitch = 0.2; settle = true; document.body.classList.add('playing'); $('title').hidden = true; view.focus(); };
+  /** The player has chosen a job: the game starts, or goes on, with it. */
+  function take(role) { const first = !started; if (first || role !== g.role) startJob(role); started = true; choosing = false; $('roles').hidden = true; if (paused) pause(false); begin(); hud.say(ROLES[role].title, ROLES[role].hello, 6); save(); }
+  $('play').onclick = () => { if (started) begin(); else choose(true); };
   // For tests and tinkering from the console.
-  globalThis.ndola = { times, sim, map, hud, rider, scene, camera, renderer, sound, setQuality, setHour: (h) => { hour = h; }, look: (y, p) => { yaw = y; pitch = p; looked = 1e9; }, get level() { return level; }, get playing() { return playing; } };
+  globalThis.ndola = { times, take, startJob, sim, map, hud, rider, scene, camera, renderer, sound, setQuality, setHour: (h) => { hour = h; }, look: (y, p) => { yaw = y; pitch = p; looked = 1e9; }, get level() { return level; }, get playing() { return playing; } };
 }
 
 boot().catch((e) => { console.error(e); $('loading').textContent = /WebGL/i.test(e.message) ? 'This game needs WebGL 2. Turn on hardware acceleration in your browser settings, then reload.' : `The game could not start: ${e.message}`; });

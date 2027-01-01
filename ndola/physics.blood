@@ -1,10 +1,16 @@
 /// Car handling and collisions.
 namespace ndola
 
-pub const CAR_RADIUS: f32 = 1.0
-/// The front and back collision circles sit this far from the middle of a car.
-pub const CAR_REACH: f32 = 1.25
 pub const PED_RADIUS: f32 = 0.4
+
+/// A vehicle is a capsule: a line `body_reach` long each way from its middle, `body_radius` thick.
+/// Kinds: hatchback, minibus, pickup, police, saloon, taxi, motorbike, as in web/bodywork.js.
+pub fn body_reach(kind: u32) -> f32 {
+    let all: [f32; 7] = [1.15, 1.55, 1.6, 1.35, 1.35, 1.35, 0.7]
+    all[(kind % 7).to_u64()]
+}
+
+pub fn body_radius(kind: u32) -> f32 { if kind == KIND_BIKE { 0.45 } else if kind == KIND_BUS { 1.02 } else { 0.97 } }
 
 @derive(Copy)
 pub struct Push {
@@ -106,13 +112,13 @@ pub fn slide(mut c: Car, dt: f32) {
 /// Keeps a car out of buildings. Returns the speed of the hardest knock.
 pub fn hit_walls(mut c: Car, walls: [Wall], starts: [u32]) -> f32 {
     let worst: f32 = 0.0
-    let ends: [f32; 2] = [CAR_REACH, -CAR_REACH]
+    let ends: [f32; 2] = [body_reach(c.kind), -body_reach(c.kind)]
     for i in 0..2 {
         let sn = c.h.sin()
         let cs = c.h.cos()
         let ex = c.x + sn * ends[i]
         let ez = c.z + cs * ends[i]
-        let p = push_out(ex, ez, CAR_RADIUS, walls, starts)
+        let p = push_out(ex, ez, body_radius(c.kind), walls, starts)
         if p.hit {
             c.x += p.x - ex
             c.z += p.z - ez
@@ -130,45 +136,79 @@ pub fn hit_walls(mut c: Car, walls: [Wall], starts: [u32]) -> f32 {
     worst
 }
 
-/// Separates two cars and shares their momentum. Returns the closing speed, or 0 for no contact.
-pub fn bump(mut a: Car, mut b: Car) -> f32 {
-    if dist(a.x, a.z, b.x, b.z) > 5.0 { return 0.0 }
-    let worst: f32 = 0.0
-    let ends: [f32; 2] = [CAR_REACH, -CAR_REACH]
-    for i in 0..2 {
-        for k in 0..2 {
-            let ax = a.x + a.h.sin() * ends[i]
-            let az = a.z + a.h.cos() * ends[i]
-            let bx = b.x + b.h.sin() * ends[k]
-            let bz = b.z + b.h.cos() * ends[k]
-            let d = dist(ax, az, bx, bz)
-            if d < CAR_RADIUS * 2.0 && d > 0.001 {
-                let nx = (ax - bx) / d
-                let nz = (az - bz) / d
-                let gap = (CAR_RADIUS * 2.0 - d) / 2.0
-                a.x += nx * gap
-                a.z += nz * gap
-                b.x -= nx * gap
-                b.z -= nz * gap
-                let into = -((a.vx - b.vx) * nx + (a.vz - b.vz) * nz)
-                if into > 0.0 {
-                    let j = into * 0.62
-                    a.vx += nx * j
-                    a.vz += nz * j
-                    b.vx -= nx * j
-                    b.vz -= nz * j
-                    worst = std.f32.max(worst, into)
-                }
-            }
-        }
-    }
-    worst
+/// The point of a car's middle line that is nearest to (x, z).
+pub fn spine(c: Car, x: f32, z: f32) -> Mark {
+    let sn = c.h.sin()
+    let cs = c.h.cos()
+    let reach = body_reach(c.kind)
+    let along = std.f32.clamp((x - c.x) * sn + (z - c.z) * cs, -reach, reach)
+    Mark { x: c.x + sn * along, z: c.z + cs * along }
 }
 
 /// How far a point is from the body of a car.
 pub fn gap_to_car(c: Car, x: f32, z: f32) -> f32 {
-    let sn = c.h.sin()
-    let cs = c.h.cos()
-    let along = std.f32.clamp((x - c.x) * sn + (z - c.z) * cs, -CAR_REACH, CAR_REACH)
-    dist(x, z, c.x + sn * along, c.z + cs * along) - CAR_RADIUS
+    let p = spine(c, x, z)
+    dist(x, z, p.x, p.z) - body_radius(c.kind)
+}
+
+/// The nearest pair of points on the middle lines of two cars.
+@derive(Copy)
+pub struct Touch {
+    pub a: Mark
+    pub b: Mark
+    pub gap: f32
+}
+
+pub fn touch(a: Car, b: Car) -> Touch {
+    let best = Touch { a: Mark { x: a.x, z: a.z }, b: Mark { x: b.x, z: b.z }, gap: CLEAR }
+    let ends: [f32; 2] = [1.0, -1.0]
+    for i in 0..2 {
+        let ra = body_reach(a.kind) * ends[i]
+        let pa = Mark { x: a.x + a.h.sin() * ra, z: a.z + a.h.cos() * ra }
+        let qb = spine(b, pa.x, pa.z)
+        let d = dist(pa.x, pa.z, qb.x, qb.z)
+        if d < best.gap { best = Touch { a: pa, b: qb, gap: d } }
+        let rb = body_reach(b.kind) * ends[i]
+        let pb = Mark { x: b.x + b.h.sin() * rb, z: b.z + b.h.cos() * rb }
+        let qa = spine(a, pb.x, pb.z)
+        d = dist(pb.x, pb.z, qa.x, qa.z)
+        if d < best.gap { best = Touch { a: qa, b: pb, gap: d } }
+    }
+    best.gap -= body_radius(a.kind) + body_radius(b.kind)
+    best
+}
+
+/// Separates two cars and shares their momentum. Returns the closing speed, or 0 for no contact.
+pub fn bump(mut a: Car, mut b: Car) -> f32 {
+    if dist(a.x, a.z, b.x, b.z) > 7.0 { return 0.0 }
+    let worst: f32 = 0.0
+    for _i in 0..2 {
+        let t = touch(a, b)
+        if t.gap >= 0.0 { break }
+        let nx = t.a.x - t.b.x
+        let nz = t.a.z - t.b.z
+        let d = std.f32.hypot(nx, nz)
+        if d < 0.05 {
+            // One lies across the other: part them middle from middle.
+            nx = a.x - b.x + 0.01
+            nz = a.z - b.z
+            d = std.f32.hypot(nx, nz)
+        }
+        nx = nx / d
+        nz = nz / d
+        a.x -= nx * t.gap / 2.0
+        a.z -= nz * t.gap / 2.0
+        b.x += nx * t.gap / 2.0
+        b.z += nz * t.gap / 2.0
+        let into = -((a.vx - b.vx) * nx + (a.vz - b.vz) * nz)
+        if into > 0.0 {
+            let j = into * 0.62
+            a.vx += nx * j
+            a.vz += nz * j
+            b.vx -= nx * j
+            b.vz -= nz * j
+            worst = std.f32.max(worst, into)
+        }
+    }
+    worst
 }

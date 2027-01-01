@@ -1,0 +1,241 @@
+/// The line a driver or walker follows: along the lane, through each corner, as far as they can see.
+namespace ndola
+
+pub const SAMPLES: u64 = 28
+/// Metres between two points of a `Trace`.
+pub const STRIDE: f32 = 2.0
+
+/// The road ahead of one car.
+@derive(Copy)
+pub struct Trace {
+    pub x: [f32; 28]
+    pub z: [f32; 28]
+    pub h: [f32; 28]
+    /// The first junction the car has not been let into, or 0, and the rules of the way that leads there.
+    pub junction: u32
+    pub rules: u32
+    pub phase: f32
+    /// Metres to its stop line, and to the far side of it.
+    pub stop: f32
+    pub leave: f32
+    /// How the car turns there: positive is left.
+    pub turn: f32
+    /// Metres to the corner at the end of the current way, and the turn in it.
+    pub rem: f32
+    pub bend: f32
+    /// Whether this car takes part at all.
+    pub on: bool
+}
+
+pub fn no_trace() -> Trace {
+    Trace {
+        x: [0.0; 28], z: [0.0; 28], h: [0.0; 28], junction: 0, rules: 0, phase: 0.0, stop: CLEAR,
+        leave: CLEAR, turn: 0.0, rem: 0.0, bend: 0.0, on: false,
+    }
+}
+
+pub fn heading(nodes: [Node], from: u32, to: u32) -> f32 {
+    let a = nodes[from.to_u64()]
+    let b = nodes[to.to_u64()]
+    std.f32.atan2(b.x - a.x, b.z - a.z)
+}
+
+/// The way that leads from one node to the next, or nothing when there is none.
+pub fn way_between(nodes: [Node], ways: [Way], from: u32, to: u32) -> Option<Way> {
+    let n = nodes[from.to_u64()]
+    for i in 0..n.count {
+        let w = ways[(n.first + i).to_u64()]
+        if w.to == to { return .Some(w) }
+    }
+    .None
+}
+
+/// The way a driver with plan `trip` takes from `at` after arriving from `from`. The same plan gives
+/// the same answer, so drivers know their turns in advance. Turns back only at a dead end.
+pub fn plan_way(nodes: [Node], ways: [Way], from: u32, at: u32, trip: u32) -> Option<Way> {
+    let n = nodes[at.to_u64()]
+    let back: Option<Way> = .None
+    let best: Option<Way> = .None
+    let best_d: f32 = 0.0
+    let came = heading(nodes, from, at)
+    let s = trip
+    for i in 0..n.count {
+        let w = ways[(n.first + i).to_u64()]
+        if w.oneway == WRONG_WAY { continue }
+        if w.to == from {
+            back = .Some(w)
+            continue
+        }
+        s = next_random(s + i + 1)
+        let draw = 0.05 + ((s >> 4) % 1000).to_f32() / 1000.0
+        // Most traffic goes straight on.
+        let off = wrap_angle(heading(nodes, at, w.to) - came)
+        if off < 0.6 && off > -0.6 { draw = draw * 2.2 }
+        // Nobody passes through a street that goes nowhere.
+        if w.rules & RULE_BLIND != 0 { draw = draw * 0.001 }
+        if draw > best_d {
+            best_d = draw
+            best = .Some(w)
+        }
+    }
+    if best is .Some(w) { return .Some(w) }
+    back
+}
+
+/// The way that ends nearest to the player.
+pub fn chase_way(g: Game, nodes: [Node], ways: [Way], from: u32, at: u32) -> Option<Way> {
+    let n = nodes[at.to_u64()]
+    let best: Option<Way> = .None
+    let best_d: f32 = 1000000.0
+    for i in 0..n.count {
+        let w = ways[(n.first + i).to_u64()]
+        if w.to == from && n.count > 1 { continue }
+        let e = nodes[w.to.to_u64()]
+        let d = dist(e.x, e.z, g.x, g.z)
+        if d < best_d {
+            best_d = d
+            best = .Some(w)
+        }
+    }
+    best
+}
+
+/// Where two lines meet that run `left` metres to the left of two roads which join at `b`.
+pub fn corner(b: Node, h1: f32, left1: f32, h2: f32, left2: f32) -> Mark {
+    let c1 = h1.cos()
+    let s1 = -h1.sin()
+    let c2 = h2.cos()
+    let s2 = -h2.sin()
+    let det = c1 * s2 - s1 * c2
+    if det > 0.3 || det < -0.3 {
+        let x = (left1 * s2 - left2 * s1) / det
+        let z = (c1 * left2 - c2 * left1) / det
+        let d = std.f32.hypot(x, z)
+        let k: f32 = if d > 14.0 { 14.0 / d } else { 1.0 }
+        return Mark { x: b.x + x * k, z: b.z + z * k }
+    }
+    // Nearly straight on: halfway between the two. Turning right round: the end of the first.
+    if c1 * c2 + s1 * s2 < 0.0 { return Mark { x: b.x + c1 * left1, z: b.z + s1 * left1 } }
+    Mark { x: b.x + (c1 * left1 + c2 * left2) / 2.0, z: b.z + (s1 * left1 + s2 * left2) / 2.0 }
+}
+
+pub fn lane_offset(w: Way) -> f32 { if w.oneway != 0 { w.half * 0.35 } else { w.half * 0.5 } }
+
+/// Looks along the road from car `c`. Overtaking cars swing out to `aim` metres right of the lane.
+pub fn trace(g: Game, c: Car, nodes: [Node], ways: [Way], aim: f32) -> Trace {
+    let t = no_trace()
+    if c.from == c.to { return t }
+    let chase = c.mode == CAR_POLICE
+    let from = c.from
+    let at = c.to
+    let trip = c.trip
+    let left = c.lane
+    let h = heading(nodes, from, at)
+    let rules: u32 = 0
+    let phase: f32 = 0.0
+    let stop: f32 = 0.0
+    if way_between(nodes, ways, from, at) is .Some(w) {
+        rules = w.rules
+        phase = w.phase
+        stop = w.stop
+    }
+    // `start` is how far along the trace the current way begins; negative for the first.
+    let px = c.x
+    let pz = c.z
+    let base: f32 = 0.0
+    let first = true
+    let k: u64 = 0
+    let ex: f32 = 0.0
+    let ez: f32 = 0.0
+    let entry_h: f32 = 0.0
+    t.on = true
+    for _leg in 0..24 {
+        let b = nodes[at.to_u64()]
+        let next = if chase { chase_way(g, nodes, ways, from, at) } else { plan_way(nodes, ways, from, at, trip) }
+        let .Some(w) = next else { break }
+        let h2 = heading(nodes, at, w.to)
+        let left2 = lane_offset(w)
+        let p = corner(b, h, left, h2, left2)
+        let sn = h.sin()
+        let cs = h.cos()
+        let len = (p.x - px) * sn + (p.z - pz) * cs
+        if first {
+            // The car may stand beside its line: bring it back over the next few metres.
+            ex = px - (p.x - sn * len)
+            ez = pz - (p.z - cs * len)
+            t.rem = len
+            t.bend = wrap_angle(h2 - h)
+        }
+        let node_s = base + (if first { (b.x - px) * sn + (b.z - pz) * cs } else { len })
+        if b.group != 0 && b.group != c.go && t.junction == 0 {
+            t.junction = b.group
+            t.rules = rules
+            t.phase = phase
+            t.stop = node_s - stop
+            t.leave = node_s + stop
+            entry_h = h
+            t.turn = wrap_angle(h2 - h)
+        } else if t.junction != 0 && b.group == t.junction {
+            t.leave = node_s + 6.0
+            t.turn = wrap_angle(h2 - entry_h)
+        }
+        while k < SAMPLES {
+            let s = k.to_f32() * STRIDE - base
+            if s > len && len > 0.0 { break }
+            if len <= 0.0 && k > 0 { break }
+            let back = len - s
+            let fade = std.f32.max(0.0, 1.0 - k.to_f32() * STRIDE / 9.0)
+            // Left of the road is (cos h, -sin h), so right is the other way.
+            let out = aim * (1.0 - fade)
+            t.x[k] = p.x - sn * back + ex * fade - cs * out
+            t.z[k] = p.z - cs * back + ez * fade + sn * out
+            t.h[k] = h
+            k += 1
+        }
+        if k >= SAMPLES { break }
+        base += std.f32.max(0.0, len)
+        px = p.x
+        pz = p.z
+        first = false
+        trip = next_random(trip)
+        from = at
+        at = w.to
+        left = left2
+        h = h2
+        rules = w.rules
+        phase = w.phase
+        stop = w.stop
+    }
+    // The road ended early: stay at the last point.
+    while k < SAMPLES && k > 0 {
+        t.x[k] = t.x[k - 1]
+        t.z[k] = t.z[k - 1]
+        t.h[k] = t.h[k - 1]
+        k += 1
+    }
+    t
+}
+
+/// The point `s` metres along a trace.
+pub fn trace_at(t: Trace, s: f32) -> Mark {
+    let f = std.f32.clamp(s / STRIDE, 0.0, 26.99)
+    let i = f.to_u64()
+    let u = f - i.to_f32()
+    Mark { x: t.x[i] + (t.x[i + 1] - t.x[i]) * u, z: t.z[i] + (t.z[i + 1] - t.z[i]) * u }
+}
+
+/// Seconds of green, of amber, and of red for everybody, for each side of a junction in turn.
+pub const GREEN: f32 = 14.0
+pub const AMBER: f32 = 3.0
+pub const ALL_RED: f32 = 2.0
+
+/// What a robot shows: 0 red, 1 amber, 2 green. `side` is 0 for the main road and 1 for the other.
+pub fn light(clock: f32, phase: f32, side: u32) -> u32 {
+    let half = GREEN + AMBER + ALL_RED
+    let t = std.f32.rem_euclid(clock + phase + (if side == 0 { 0.0 } else { half }), half * 2.0)
+    if t < GREEN { 2 } else if t < GREEN + AMBER { 1 } else { 0 }
+}
+
+/// Lets the page show the same lights that traffic obeys.
+@export("g_light")
+pub fn g_light(clock: f32, phase: f32, side: u32) -> u32 { light(clock, phase, side) }

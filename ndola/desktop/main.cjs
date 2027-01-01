@@ -41,7 +41,7 @@ async function smokeTest(win) {
   const run = (code) => win.webContents.executeJavaScript(code), end = Date.now() + 100000;
   try {
     while (!(await run('!!globalThis.ndola').catch(() => false))) { if (Date.now() > end) throw new Error(await run('document.getElementById("loading")?.textContent')); await new Promise((r) => setTimeout(r, 500)); }
-    await run('document.getElementById("play").click()'); await new Promise((r) => setTimeout(r, 4000));
+    await run('document.getElementById("play").click(); document.querySelector("#rolelist button").click()'); await new Promise((r) => setTimeout(r, 4000));
     const state = await run('({ playing: ndola.playing, time: ndola.sim.game.time, sound: ndola.sound.ready })');
     console.log('smoke test', JSON.stringify(state)); if (!(state.playing && state.time > 1 && state.sound)) return app.exit(1);
     // The game's own exit button has to close the window, which ends the app.

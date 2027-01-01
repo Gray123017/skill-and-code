@@ -22,6 +22,12 @@
   <div id="load"><div id="track"><div id="bar"></div></div><span id="loading">Loading</span></div>
 </section>
 
+<section id="roles" role="dialog" aria-label="Choose your job" hidden>
+  <h2>What do you drive?</h2>
+  <div id="rolelist"></div>
+  <button id="roleback" class="quiet">Back</button>
+</section>
+
 <div id="hud">
   <div id="task"><b id="job"></b><span id="jobinfo"></span></div>
   <div id="purse"><div id="money">K0</div><div id="stars" aria-label="Wanted level"></div></div>
@@ -41,7 +47,7 @@
 
 <section id="mapview" hidden>
   <div id="maptop"><h2>Where to?</h2><span id="mapsay"></span><button id="mapclear" class="quiet">Clear destination</button><button id="mapclose">Back to game</button></div>
-  <canvas id="bigmap" aria-label="Map of the city. Click a place to get directions."></canvas>
+  <div id="mapbox"><canvas id="bigmap" aria-label="Map of the city. Click a place to get directions."></canvas><div id="mapzoom"><button id="zoomin" aria-label="Zoom in">+</button><button id="zoomout" aria-label="Zoom out">−</button><button id="findme">Find me</button></div></div>
   <div id="places" aria-label="Places"></div>
 </section>
 
@@ -52,6 +58,7 @@
   <label>Radio <input id="music" type="range" min="0" max="1" step="0.05"></label>
   <label>Picture <select id="quality"><option value="auto">Automatic</option><option value="3">Ultra</option><option value="2">High</option><option value="1">Medium</option><option value="0">Low</option></select></label>
   <div><button id="keys" class="quiet">All keys</button><button id="full" class="quiet">Full screen</button><button id="reset" class="quiet">Reset money</button></div>
+  <div><button id="newjob" class="quiet">Change job</button><button id="fetch" class="quiet">Bring my vehicle</button></div>
   <div id="leave"><button id="tomenu" class="quiet">Main menu</button><button id="exit" class="quiet">Exit game</button></div>
 </section>
 

@@ -1,5 +1,5 @@
 // The desktop window. It serves the game from its own files and never uses the network.
-const { app, BrowserWindow, Menu, net, protocol, shell } = require('electron');
+const { app, BrowserWindow, Menu, net, protocol, session, shell } = require('electron');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
@@ -16,6 +16,9 @@ if (smoke) app.commandLine.appendSwitch('enable-unsafe-swiftshader');
 if (!app.requestSingleInstanceLock()) app.quit();
 
 app.whenReady().then(() => {
+  // Otherwise Chromium downloads a dictionary at the first start.
+  session.defaultSession.setSpellCheckerLanguages([]);
+  session.defaultSession.setSpellCheckerEnabled(false);
   protocol.handle('ndola', (request) => {
     const file = path.normalize(path.join(web, decodeURIComponent(new URL(request.url).pathname)));
     if (!file.startsWith(web + path.sep)) return new Response('Not found', { status: 404 });

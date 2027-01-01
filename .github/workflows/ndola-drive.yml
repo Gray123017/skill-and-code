@@ -119,4 +119,11 @@ jobs:
           mkdir out && cp files/linux/*.deb files/linux/*.rpm files/windows/*.exe out/
           (cd out && sha256sum * > SHA256SUMS.txt)
           printf '%s\n' '- Windows 10 or 11, 64-bit: the `-setup.exe` file' '- Fedora, 64-bit: the `.rpm` file' '- Kali, Debian or Ubuntu, 64-bit: the `.deb` file' '' 'Each file was installed and played by an automatic test on Windows, Fedora and Kali.' 'The Windows installer is not signed, so SmartScreen warns about it: choose More info, then Run anyway.' '' 'Map data © OpenStreetMap contributors, ODbL.' > notes.md
-          gh release create "$GITHUB_REF_NAME" out/* --title "Ndola Drive ${GITHUB_REF_NAME#ndola-v}" --notes-file notes.md
+          # The release exists already when the tag was made on GitHub's "new release" page.
+          title="Ndola Drive ${GITHUB_REF_NAME#ndola-v}"
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" --title "$title" --notes-file notes.md
+          else
+            gh release create "$GITHUB_REF_NAME" --title "$title" --notes-file notes.md
+          fi
+          gh release upload "$GITHUB_REF_NAME" out/* --clobber

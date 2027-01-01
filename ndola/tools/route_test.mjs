@@ -5,9 +5,10 @@ import assert from 'node:assert/strict';
 import { Route } from '../web/route.js';
 import { GUIDE } from '../web/guide.js';
 import { Passenger } from '../web/passenger.js';
+import { map as city } from './city.mjs';
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
-const city = JSON.parse(read('../web/map.json'));
+
 
 // Units in map.json are tenths of a metre. Facing south (+z), east (+x) is on the left.
 // A cross: 0 north, 1 centre, 2 south, 3 east, 4 west, 5 further east.
@@ -48,16 +49,17 @@ test('never sends a car the wrong way down a one-way street when there is anothe
 });
 
 test('every landmark in Ndola can be reached from every other', () => {
-  const r = new Route(city); let ms = 0, worst = 0, runs = 0;
+  const r = new Route(city); const times = []; let runs = 0;
   for (const a of city.marks) for (const b of city.marks) {
-    if (a === b) continue; r.clear(); r.searches = 0; const goal = { x: b.rx / 10, z: b.rz / 10 }, t = performance.now(); r.update(a.rx / 10, a.rz / 10, 0, goal); const took = performance.now() - t; ms += took; worst = Math.max(worst, took); runs++;
+    if (a === b) continue; r.clear(); r.searches = 0; const goal = { x: b.rx / 10, z: b.rz / 10 }, t = performance.now(); r.update(a.rx / 10, a.rz / 10, 0, goal); const took = performance.now() - t; times.push(took); runs++;
     const end = r.points.at(-1); assert.ok(Math.hypot(end.x - goal.x, end.z - goal.z) < 15, `${a.n} to ${b.n} ends ${Math.hypot(end.x - goal.x, end.z - goal.z).toFixed(0)} m away`);
     for (let i = 1; i < r.points.length; i++) assert.ok(!r.points[i].wrong, `${a.n} to ${b.n} drives against a one-way street`);
     // Drive it: each instruction must come closer and the last one is the arrival.
     let kinds = 0, last = null; for (const s of r.walk(5)) { r.update(s.x, s.z, s.h, goal, 0.4); const n = r.next(); assert.ok(Number.isFinite(n.distance) && n.distance >= 0); if (n.at !== last) { last = n.at; kinds++; } }
     assert.equal(r.next().kind, 'arrive', `${a.n} to ${b.n}`); assert.ok(kinds < 25, `${a.n} to ${b.n} gives ${kinds} instructions`); assert.equal(r.searches, 1, `${a.n} to ${b.n}: a driver on the route was sent a new way`);
   }
-  console.log(`${runs} routes, ${(ms / runs).toFixed(2)} ms each, worst ${worst.toFixed(1)} ms`); assert.ok(worst < 60);
+  // Not the very worst: one pause for garbage says nothing about the search.
+  times.sort((a, b) => a - b); const most = times[Math.floor(runs * 0.99)]; console.log(`${runs} routes, 99 of 100 within ${most.toFixed(1)} ms`); assert.ok(most < 30);
 });
 
 test('the key guide lists every key the game listens to', () => {

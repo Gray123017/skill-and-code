@@ -4,6 +4,7 @@ import { EffectComposer } from './vendor/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from './vendor/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from './vendor/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from './vendor/jsm/postprocessing/OutputPass.js';
+import { openMap } from './map.js';
 import { Sim, STEP, EV, CAR, MODE, ROLE, KIND, turn } from './sim.js';
 import { ROLES } from './roles.js';
 import { buildCity } from './city.js';
@@ -17,12 +18,12 @@ import { drawGuide } from './guide.js';
 const $ = (id) => document.getElementById(id);
 const clamp = THREE.MathUtils.clamp;
 const BTN = { ENTER: 1, BRAKE: 2, RUN: 4 };
-// ratio: screen sharpness, shadow: shadow map size, reach: how far trees are drawn.
+// ratio: screen sharpness, shadow: shadow map size, reach: how far trees are drawn, far: how far the city is.
 const QUALITY = [
-  { name: 'Low', ratio: 0.75, shadow: 1024, span: 60, reach: 160, bloom: false, samples: 0, far: 900 },
-  { name: 'Medium', ratio: 1, shadow: 2048, span: 75, reach: 260, bloom: true, samples: 2, far: 1500 },
-  { name: 'High', ratio: 1.5, shadow: 4096, span: 95, reach: 420, bloom: true, samples: 4, far: 2400 },
-  { name: 'Ultra', ratio: 2, shadow: 4096, span: 110, reach: 620, bloom: true, samples: 4, far: 3200 },
+  { name: 'Low', ratio: 0.75, shadow: 1024, span: 60, reach: 160, bloom: false, samples: 0, far: 600 },
+  { name: 'Medium', ratio: 1, shadow: 2048, span: 75, reach: 260, bloom: true, samples: 2, far: 900 },
+  { name: 'High', ratio: 1.5, shadow: 4096, span: 95, reach: 420, bloom: true, samples: 4, far: 1300 },
+  { name: 'Ultra', ratio: 2, shadow: 4096, span: 110, reach: 620, bloom: true, samples: 4, far: 1700 },
 ];
 
 const store = { get() { try { return JSON.parse(localStorage.getItem('ndola-drive')) ?? {}; } catch { return {}; } }, set(v) { try { localStorage.setItem('ndola-drive', JSON.stringify(v)); } catch { /* Playing without a save still works. */ } } };
@@ -35,8 +36,8 @@ async function boot() {
   const lap = (name) => { times[name] = Math.round(performance.now() - began); };
   const saved = store.get();
   await progress(0.1, 'Loading the map');
-  const [mapBytes, wasm] = await Promise.all([fetchBytes('map.json'), fetchBytes('sim.wasm')]);
-  const map = JSON.parse(new TextDecoder().decode(mapBytes));
+  const [mapBytes, cityBytes, wasm] = await Promise.all(['map.json', 'city.bin', 'sim.wasm'].map(fetchBytes));
+  const map = openMap(JSON.parse(new TextDecoder().decode(mapBytes)), cityBytes);
   const sim = await Sim.load(map, wasm), g = sim.game;
   lap('sim');
   await progress(0.35, 'Laying roads and raising buildings');
@@ -66,7 +67,7 @@ async function boot() {
     const size = renderer.getDrawingBufferSize(new THREE.Vector2()), target = pipe.target = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: q.samples });
     const composer = pipe.composer = new EffectComposer(renderer, target); composer.setPixelRatio(1); composer.setSize(size.x, size.y);
     composer.addPass(new RenderPass(scene, camera)); pipe.bloom = q.bloom ? new UnrealBloomPass(size.clone().multiplyScalar(0.5), 0.3, 0.6, 1) : null; if (pipe.bloom) composer.addPass(pipe.bloom); composer.addPass(new OutputPass());
-    heaven.span(q.span, q.shadow); scene.fog.far = q.far; $('quality').value = auto ? 'auto' : String(level);
+    heaven.span(q.span, q.shadow); scene.fog.near = q.far * 0.12; scene.fog.far = q.far; $('quality').value = auto ? 'auto' : String(level);
   }
   addEventListener('resize', resize);
   const setQuality = (l, isAuto) => { level = clamp(l, 0, 3); auto = isAuto; resize(); };
@@ -76,7 +77,8 @@ async function boot() {
   $('volume').value = sound.volume; $('music').value = sound.music; $('volume').oninput = (e) => { sound.setVolume(Number(e.target.value)); save(); }; $('music').oninput = (e) => { sound.music = Number(e.target.value); save(); };
 
   // A new game starts outside the Civic Centre, in the vehicle that goes with the job.
-  const start = map.marks[2], near = map.links.map(([a, b, half]) => { const ax = map.nodes[a * 2] / 10, az = map.nodes[a * 2 + 1] / 10, bx = map.nodes[b * 2] / 10, bz = map.nodes[b * 2 + 1] / 10; return { x: (ax + bx) / 2, z: (az + bz) / 2, h: Math.atan2(bx - ax, bz - az), half: half / 10, len: Math.hypot(bx - ax, bz - az) }; }).filter((l) => l.len > 25).sort((a, b) => Math.hypot(a.x - start.x / 10, a.z - start.z / 10) - Math.hypot(b.x - start.x / 10, b.z - start.z / 10))[0];
+  const start = map.marks[2]; let near = null, nearest = 1e9;
+  for (const [a, b, half] of map.links) { const ax = map.nodes[a * 2] / 10, az = map.nodes[a * 2 + 1] / 10, bx = map.nodes[b * 2] / 10, bz = map.nodes[b * 2 + 1] / 10, len = Math.hypot(bx - ax, bz - az), x = (ax + bx) / 2, z = (az + bz) / 2, d = Math.hypot(x - start.x / 10, z - start.z / 10); if (len > 25 && d < nearest) { nearest = d; near = { x, z, h: Math.atan2(bx - ax, bz - az), half: half / 10, len }; } }
   const side = near.half + 1.3, lx = Math.cos(near.h), lz = -Math.sin(near.h);
   Object.assign(g, { x: near.x + lx * (side + 3), z: near.z + lz * (side + 3), h: near.h, hp: 100, money: saved.money ?? 0, jobs_done: saved.jobs ?? 0, role: [0, 1, 2].includes(saved.role) ? saved.role : 0, seed: (Date.now() & 0x7fffffff) || 1 });
   const OWN = 45 - 13; // a slot of the parked cars, which the simulation never clears while `own` names it
@@ -100,10 +102,12 @@ async function boot() {
   const pause = (on) => { if (!playing) return; if (on && hud.big) bigmap(); paused = on; $('pause').hidden = !on; document.body.classList.toggle('paused', on); free(); if (on) { save(); $('resume').focus(); } else view.focus(); };
   const guide = (on) => { guiding = on; $('guide').hidden = !on; free(); if (on) $('guideclose').focus(); else (playing ? (paused ? $('resume') : view) : $('play')).focus(); };
   // The city waits while the map is open, so there is time to choose.
-  const bigmap = () => { if (!playing) return; hud.big = !hud.big; $('mapview').hidden = !hud.big; free(); if (hud.big) { showMap(); $('mapclose').focus(); } else view.focus(); };
-  const showMap = () => { hud.route.clear(); const goal = hud.goal(); if (goal) hud.route.update(g.x, g.z, g.h, goal); hud.draw($('bigmap'), 0, true); $('mapsay').textContent = hud.picked ? `Directions to ${hud.picked.name}, ${Math.round(hud.route.length / 10) * 10} m by road` : 'Click anywhere on the map, or choose a place.'; $('mapclear').hidden = !hud.picked; [...$('places').children].forEach((b) => b.classList.toggle('on', b.textContent === hud.picked?.name)); };
+  let seen = false; // the map opens on the player's part of town the first time, and where it was left after that
+  const bigmap = () => { if (!playing) return; hud.big = !hud.big; $('mapview').hidden = !hud.big; free(); if (hud.big) { if (!seen) { seen = true; findMe(); } showMap(); $('mapclose').focus(); } else view.focus(); };
+  const showMap = () => { hud.route.clear(); const goal = hud.goal(); if (goal) hud.route.update(g.x, g.z, g.h, goal); hud.draw($('bigmap'), 0, true); $('mapsay').textContent = hud.picked ? `Directions to ${hud.picked.name}, ${hud.route.length < 1000 ? `${Math.round(hud.route.length / 10) * 10} m` : `${(hud.route.length / 1000).toFixed(1)} km`} by road` : 'Click anywhere on the map, or choose a place.'; $('mapclear').hidden = !hud.picked; [...$('places').children].forEach((b) => b.classList.toggle('on', b.textContent === hud.picked?.name)); };
   const mainMenu = (text) => { pause(false); save(); free(); playing = false; document.body.classList.remove('playing'); $('title').hidden = false; $('play').textContent = 'Continue'; $('lead').textContent = text ?? 'Your game is waiting where you left it.'; $('play').focus(); };
-  const exit = () => { save(); if (location.protocol === 'ndola:') window.close(); else mainMenu('Your money is saved. You can close this tab now.'); if (parent !== self) parent.postMessage('ndola-drive:exit', '*'); }; // a site that holds the game closes it
+  let leaving = false; // the window closes after the last picture, so no more are drawn
+  const exit = () => { save(); if (location.protocol === 'ndola:') { leaving = true; sound.ctx?.suspend?.(); window.close(); } else mainMenu('Your money is saved. You can close this tab now.'); if (parent !== self) parent.postMessage('ndola-drive:exit', '*'); }; // a site that holds the game closes it
   const reply = (i) => { if (rider.aboard && g.in_car) rider.answer(i); };
   const action = { KeyF: () => { enter = true; }, Enter: () => { enter = true; }, KeyR: radio, KeyY: bigmap, KeyN: () => { hour = (hour + 2) % 24; }, KeyT: () => pause(!paused), Escape: () => (hud.big ? bigmap() : pause(!paused)), KeyP: () => pause(!paused), KeyK: () => guide(true), Digit1: () => reply(0), Digit2: () => reply(1) };
   const MENU_KEYS = ['Escape', 'KeyP', 'KeyT', 'KeyK'];
@@ -130,7 +134,7 @@ async function boot() {
   $('mapclose').onclick = bigmap; $('mapclear').onclick = () => { hud.picked = null; showMap(); }; 
   // The big map: the wheel or two fingers zoom, dragging moves it, and a click without a drag picks a place.
   const zoomMap = (by, e) => { hud.zoom(by, e); showMap(); }, fingers = new Map(); let dragged = false, spread = 0;
-  const findMe = () => { hud.view.scale = Math.max(5, hud.view.scale); hud.pan(g.x - hud.view.x, g.z - hud.view.z); showMap(); };
+  const findMe = () => { hud.view.scale = Math.max(8, hud.view.scale); hud.pan(g.x - hud.view.x, g.z - hud.view.z); showMap(); };
   $('zoomin').onclick = () => zoomMap(1.6); $('zoomout').onclick = () => zoomMap(1 / 1.6); $('findme').onclick = findMe;
   { const m = $('bigmap'), lift = (e) => { fingers.delete(e.pointerId); spread = 0; };
     m.addEventListener('wheel', (e) => { e.preventDefault(); zoomMap(Math.exp(-Math.max(-120, Math.min(120, e.deltaY * (e.deltaMode ? 30 : 1))) * 0.0028), e); }, { passive: false });
@@ -199,12 +203,12 @@ async function boot() {
 
   let last = performance.now(), left = 0, slow = 0, frames = 0, watched = 0, clock = 0, dark = 0;
   function frame(now) {
-    requestAnimationFrame(frame); const real = (now - last) / 1000, dt = Math.min(0.1, real); last = now; readPad(dt);
+    if (leaving) return; requestAnimationFrame(frame); const real = (now - last) / 1000, dt = Math.min(0.1, real); last = now; readPad(dt);
     const still = paused || guiding || choosing || hud.big;
     if (!still) {
       left += dt; clock += dt; if (started && !playing) left = 0; while (left >= STEP) { const [ix, iz, b] = playing ? input() : [0, 0, 0]; const e = sim.step(ix, iz, b); if (e && playing) onEvents(e); left -= STEP; }
       const t = left / STEP; hour = (hour + dt / 60) % 24; cameraMove(dt, t); dark = heaven.update(hour, pose.x + Math.sin(yaw) * 25, pose.z + Math.cos(yaw) * 25, camera);
-      renderer.toneMappingExposure = 0.8 + dark * 0.3 - 0.2 * heaven.noon; city.update(pose.x, pose.z, dark, clock, QUALITY[level].reach, (phase, side) => sim.light(phase, side)); signal(); cars.update(sim, t, dt, dark, clock); people.update(sim, t, dt, clock);
+      renderer.toneMappingExposure = 0.8 + dark * 0.3 - 0.2 * heaven.noon; city.update(pose.x, pose.z, dark, clock, QUALITY[level].reach, QUALITY[level].far, (phase, side) => sim.light(phase, side)); signal(); cars.update(sim, t, dt, dark, clock); people.update(sim, t, dt, clock);
       const goal = playing ? hud.target() : null; // The glow is a mark to see from afar. Close up the stop itself shows the place, and the glow would hide it.
       beacon.visible = !!goal && Math.hypot(goal.rx / 10 - pose.x, goal.rz / 10 - pose.z) > 22; if (goal) { beacon.position.set(goal.rx / 10, 0, goal.rz / 10); beacon.material.uniforms.t.value = clock; }
       lamp.intensity = g.in_car ? dark * 48 : 0; lamp.position.set(pose.x + Math.sin(pose.h) * 2.1, 0.95, pose.z + Math.cos(pose.h) * 2.1); lamp.target.position.set(pose.x + Math.sin(pose.h) * 22, 0.1, pose.z + Math.cos(pose.h) * 22);
@@ -217,7 +221,10 @@ async function boot() {
     if (auto && playing && !still && real < 0.5) { frames++; watched += real; if (watched > 3) { slow = watched / frames; if (slow > 0.0225 && level > 0) setQuality(level - 1, true); frames = watched = 0; } }
   }
 
-  $('stars').innerHTML = '<i></i>'.repeat(5); resize(); await progress(0.9, 'Warming up');
+  $('stars').innerHTML = '<i></i>'.repeat(5); resize(); await progress(0.85, 'Building your part of town');
+  // The streets round the start stand before the game opens; the rest of the view follows square by square.
+  for (let n = 1; n && performance.now() - began < 60000;) { const t = performance.now(); do n = city.stream(g.x, g.z, 420); while (n && performance.now() - t < 60); await progress(0.85 + 0.1 / (1 + n * 0.2), 'Building your part of town'); }
+  lap('streets');
   for (let i = 0; i < 90; i++) sim.step(0, 0, 0);
   lap('ready');
   requestAnimationFrame(frame); await progress(1, ''); document.body.classList.add('ready'); $('play').disabled = false; $('play').focus();

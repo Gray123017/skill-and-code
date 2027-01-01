@@ -1,6 +1,7 @@
 # Ndola Drive
 
-A 3D open-world driving game on the real streets of central Ndola, Zambia. Choose a job (taxi driver,
+A 3D open-world driving game on the real streets of the whole of Ndola, Zambia: 11,000 roads and
+153,000 buildings, from Kawama to Kantolomba and from Chichele to Ndeke. Choose a job (taxi driver,
 bus driver or motorbike rider), earn kwacha, change the radio station and lose the police, through day
 and night.
 
@@ -44,7 +45,7 @@ map comes first until you reach it or clear it.
 
 Traffic keeps left, stops at robots and stop lines, gives way at side roads and roundabouts, slows for
 humps, and indicates before it turns or overtakes. People walk on the footpath and cross when it is
-clear. Your own indicators come on by themselves: for the next turn on your route, or when you steer.
+clear: along main roads and round every stop there are always some, and some back streets are quiet. Your own indicators come on by themselves: for the next turn on your route, or when you steer.
 
 OpenStreetMap shows Ndola's roundabouts, but not its robots or humps. `web/junctions.js` puts robots
 where the busiest roads cross, and humps near schools and in side streets, so their places are a guess.
@@ -55,7 +56,7 @@ Touch screens and gamepads work too.
 
 - `*.blood`: the simulation (car handling, traffic, people, police, jobs), in Blood, compiled to a WebAssembly module with no imports. `main_tests.blood` holds its tests.
 - `web/`: picture (Three.js), sound and controls. All surfaces, sounds and music are generated in code.
-- `web/map.json`: roads, 3,491 building outlines and railway from OpenStreetMap, made by `tools/build_map.py`. OpenStreetMap has almost no building heights here, so heights, wall and roof colours, shop names and trees are invented.
+- `web/map.json` and `web/city.bin`: roads, railway, 45 stops and the real outlines of 153,000 buildings, made by `tools/build_map.py` from the December 2026 release of [Overture Maps](https://overturemaps.org). `web/map.js` opens them, and `web/city.js` builds the city in squares around the player. The data has almost no building heights and seldom says which streets are gravel, so heights, colours, shop names, trees and the surface of most small streets are estimates.
 - `desktop/`: the Electron window and installers.
 
 ## Build
@@ -82,5 +83,6 @@ and Kali. A tag named `ndola-v*` publishes a release.
 
 ## Credits
 
-Map data © OpenStreetMap contributors, [ODbL](https://www.openstreetmap.org/copyright); `web/map.json` is under
-the same licence. [Three.js](https://threejs.org) is MIT and the Archivo typeface is OFL: see `web/vendor/`.
+Map data © OpenStreetMap contributors, Overture Maps Foundation, [ODbL](https://www.openstreetmap.org/copyright).
+Building outlines also from Google [Open Buildings](https://sites.research.google/gr/open-buildings/) and Microsoft ML Buildings.
+`web/map.json` and `web/city.bin` are under the ODbL too. [Three.js](https://threejs.org) is MIT and the Archivo typeface is OFL: see `web/vendor/`.

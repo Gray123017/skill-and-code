@@ -50,7 +50,7 @@ fn run_cars(mut g: Game, mut cars: [Car], peds: [Ped], nodes: [Node], ways: [Way
     g.clock += DT
     let traces = look_ahead(g, cars, nodes, ways)
     for i in 0..cars.len() {
-        if cars[i].mode == CAR_TRAFFIC { steer_car(mut g, mut cars, peds, traces, i, nodes, ways, humps, DT) }
+        if cars[i].mode == CAR_TRAFFIC { steer_car(mut g, mut cars, peds, traces, i, nodes, ways, every(nodes), humps, DT) }
     }
 }
 
@@ -97,6 +97,13 @@ priv fn lane_point(nodes: [Node], from: u32, to: u32, lane: f32) -> Mark {
     let h = heading(nodes, from, to)
     let b = nodes[to.to_u64()]
     Mark { x: b.x + h.cos() * lane, z: b.z - h.sin() * lane }
+}
+
+/// All nodes: a test's town is small.
+priv fn every(nodes: [Node]) -> Vec<u32> {
+    let all: Vec<u32> = []
+    for i in 0..nodes.len() { all.push(i.to_u32()) }
+    all
 }
 
 test "throttle moves a car the way it faces" {
@@ -160,7 +167,7 @@ test "a wall stops a car" {
 }
 
 test "points off the map touch nothing" {
-    assert cell_of(-5000.0, 0.0) == GRID * GRID
+    assert cell_of(-9500.0, 0.0) == GRID * GRID
     let grid = one_wall_grid()
     let walls: [Wall; 1] = [Wall { ax: 1.0, az: 10.0, bx: 9.0, bz: 10.0 }]
     let p = push_out(99999.0, 0.0, 1.0, walls, grid)
@@ -307,6 +314,29 @@ test "new jobs never start and end at one place" {
     }
 }
 
+test "work starts close by even when most of the city is far away" {
+    // Two stops within reach and forty at the other end of town.
+    let marks: Vec<Mark> = [Mark { x: 0.0, z: 1500.0 }, Mark { x: 1400.0, z: 0.0 }]
+    for i in 0..40 { marks.push(Mark { x: 7000.0 + i.to_f32() * 30.0, z: 0.0 }) }
+    let g = new_game(5)
+    g.x = 0.0
+    g.z = 0.0
+    let near: u32 = 0
+    for _i in 0..200 {
+        new_job(mut g, marks)
+        if g.job_from < 2 { near += 1 }
+    }
+    assert near > 190
+    near = 0
+    for _i in 0..200 {
+        g.job_to = 5
+        g.job_from = 6
+        next_stop(mut g, marks)
+        if g.job_to < 2 { near += 1 }
+    }
+    assert near > 190
+}
+
 test "standing still beside the police ends in an arrest" {
     let g = new_game(1)
     g.wanted = 2.0
@@ -331,7 +361,7 @@ test "running out of health ends at the hospital" {
     let g = new_game(1)
     hurt(mut g, 500.0)
     assert g.state == WASTED
-    for _i in 0..300 { step(mut g, mut no_cars, mut nobody, [], [], [], [], marks, [], press(0.0, 0.0, 0)) }
+    for _i in 0..300 { step(mut g, mut no_cars, mut nobody, [], [], [], [], [], marks, [], press(0.0, 0.0, 0)) }
     assert g.state == PLAYING
     assert g.x == 50.0 && g.z == 60.0
     assert g.hp == 100.0
@@ -346,14 +376,14 @@ test "police come only when the player is wanted" {
     let nodes = road_nodes()
     let ways = road_ways()
     let marks: [Mark; 1] = [Mark { x: 0.0, z: 0.0 }]
-    for _i in 0..600 { step(mut g, mut cars, mut nobody, nodes, ways, [], [], marks, [], press(0.0, 0.0, 0)) }
+    for _i in 0..600 { step(mut g, mut cars, mut nobody, nodes, ways, every(nodes), [], [], marks, [], press(0.0, 0.0, 0)) }
     let police: u32 = 0
     for i in 0..14 { if cars[i].mode == CAR_POLICE { police += 1 } }
     assert police == 0
     g.wanted = 3.0
     for _i in 0..300 {
         g.wanted = 3.0
-        step(mut g, mut cars, mut nobody, nodes, ways, [], [], marks, [], press(0.0, 0.0, 0))
+        step(mut g, mut cars, mut nobody, nodes, ways, every(nodes), [], [], marks, [], press(0.0, 0.0, 0))
     }
     for i in 0..14 { if cars[i].mode == CAR_POLICE { police += 1 } }
     assert police > 0
@@ -571,7 +601,7 @@ test "after the hospital the player's own vehicle waits at the kerb" {
     g.own = 1
     let marks: [Mark; 1] = [Mark { x: 0.0, z: 150.0 }]
     let cars: [Car; 2] = [Car { kind: KIND_TAXI, hp: 0.0, ..car_at(900.0, 0.0, 0.0, CAR_PARKED) }, car_at(5.0, 152.0, 0.0, CAR_PARKED)]
-    respawn(mut g, mut cars, marks, road_nodes(), road_ways())
+    respawn(mut g, mut cars, marks, road_nodes(), road_ways(), every(road_nodes()))
     assert cars[0].mode == CAR_PARKED && cars[0].hp == 100.0
     assert cars[1].mode == CAR_OFF
     assert gap_to_car(cars[0], g.x, g.z) < 3.2 && gap_to_car(cars[0], g.x, g.z) > PED_RADIUS

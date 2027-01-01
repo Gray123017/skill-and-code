@@ -1,11 +1,11 @@
 // Checks the rules of the road that are worked out from the map: `node --test tools/junctions_test.mjs`.
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { planRoads, humpHeight, RULE } from '../web/junctions.js';
 import { placeStops } from '../web/stops.js';
+import { map } from './city.mjs';
 
-const map = JSON.parse(readFileSync(new URL('../web/map.json', import.meta.url))), plan = planRoads(map, placeStops(map));
+const stops = placeStops(map), plan = planRoads(map, stops);
 const into = (node) => plan.ways.flat().filter((w) => w.to === node && w.oneway !== 2);
 
 test('the real roundabouts are found, and everyone who enters gives way', () => {
@@ -37,9 +37,11 @@ test('humps lie on quiet roads, away from junctions', () => {
   for (const q of plan.humps) { assert.ok(plan.junctions.every((j) => Math.hypot(j.x - q.x, j.z - q.z) >= 20)); assert.ok(humpHeight(plan.humps, q.x, q.z) > 0.1); assert.equal(humpHeight(plan.humps, q.x + Math.sin(q.h) * 4, q.z + Math.cos(q.h) * 4), 0); }
 });
 
-test('people can walk beside most roads, main roads included, but not on roundabouts', () => {
-  const real = plan.ways.flat().filter((w) => w.len > 20), free = (w) => w.rules & (RULE.WALK_LEFT | RULE.WALK_RIGHT);
-  assert.ok(real.filter(free).length / real.length > 0.9); const main = real.filter((w) => w.cls < 2); assert.ok(main.filter(free).length / main.length > 0.6, 'nobody can walk along the main roads');
+test('people walk along main roads and busy streets, some back streets are quiet, and nobody walks on roundabouts', () => {
+  const real = plan.ways.flat().filter((w) => w.len > 20 && !(w.rules & RULE.RING)), free = (w) => w.rules & (RULE.WALK_LEFT | RULE.WALK_RIGHT), share = (l) => l.filter(free).length / l.length;
+  const main = share(real.filter((w) => w.cls < 2)), middle = share(real.filter((w) => w.cls === 2)), back = share(real.filter((w) => w.cls > 2));
+  assert.ok(main > 0.6, `people on ${main} of the main roads`); assert.ok(middle > 0.8, `people on ${middle} of the middle roads`); assert.ok(back > 0.55 && back < 0.85, `people on ${back} of the back streets`);
+  for (const s of stops) assert.ok(real.some((w) => free(w) && Math.hypot(map.nodes[w.to * 2] / 10 - s.x, map.nodes[w.to * 2 + 1] / 10 - s.z) < 120), `nobody can walk to ${s.name}`);
   for (const w of plan.ways.flat()) if (w.rules & RULE.RING) assert.ok(!free(w));
 });
 

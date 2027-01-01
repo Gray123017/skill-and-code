@@ -1,10 +1,9 @@
 // Runs the built simulation on the real map with no page: `node tools/soak.mjs`.
-import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { Sim, CAR, PED, MODE, N_CARS, N_PEDS, EV } from '../web/sim.js';
+import { map, wasm } from './city.mjs';
 
-const map = JSON.parse(readFileSync(new URL('../web/map.json', import.meta.url)));
-const sim = await Sim.load(map, readFileSync(new URL('../web/sim.wasm', import.meta.url))), g = sim.game;
+const sim = await Sim.load(map, wasm()), g = sim.game;
 const count = (n, of, mode) => { let c = 0; for (let i = 0; i < n; i++) c += of(i) === mode; return c; };
 const finite = () => { for (let i = 0; i < N_CARS; i++) assert(Number.isFinite(sim.car(i, CAR.x)) && Number.isFinite(sim.car(i, CAR.h))); assert(Number.isFinite(g.x) && Number.isFinite(g.z)); };
 const place = (m) => { const s = sim.stops[map.marks.indexOf(m)]; g.x = s.x; g.z = s.z; };

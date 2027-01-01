@@ -1,8 +1,8 @@
-// Measures how the traffic behaves at every landmark: `node tools/traffic_probe.mjs`.
-import { readFileSync } from 'node:fs';
+// Measures how the traffic behaves at every stop: `node tools/traffic_probe.mjs`.
 import { Sim, CAR, PED, MODE, N_CARS, N_PEDS } from '../web/sim.js';
+import { Squares } from '../web/map.js';
+import { map, wasm } from './city.mjs';
 
-const map = JSON.parse(readFileSync(new URL('../web/map.json', import.meta.url)));
 const links = map.links.map(([a, b, half]) => [map.nodes[a * 2] / 10, map.nodes[a * 2 + 1] / 10, map.nodes[b * 2] / 10, map.nodes[b * 2 + 1] / 10, half / 10]);
 
 // Half the length and width of what is drawn for each kind of vehicle: see ../web/bodywork.js.
@@ -19,8 +19,10 @@ export function overlap(a, b) {
   return Math.max(0, least);
 }
 
+const squares = new Squares(60); for (const l of links) squares.cover(l[0], l[1], l[2], l[3], l);
+
 export function onRoad(x, z) {
-  for (const [ax, az, bx, bz, half] of links) {
+  for (const [ax, az, bx, bz, half] of squares.near(x, z, 8)) {
     const dx = bx - ax, dz = bz - az, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
     if (Math.hypot(x - ax - t * dx, z - az - t * dz) < half - 0.4) return true;
   }
@@ -28,7 +30,7 @@ export function onRoad(x, z) {
 }
 
 export async function probe(seconds = 30, marks = map.marks) {
-  const sim = await Sim.load(map, readFileSync(new URL('../web/sim.wasm', import.meta.url))), g = sim.game;
+  const sim = await Sim.load(map, wasm()), g = sim.game;
   const out = { pairSeconds: 0, deep: 0, carSeconds: 0, moving: 0, pedSeconds: 0, pedsOnRoad: 0, knocked: 0 };
   for (const m of marks) {
     const at = sim.stops[map.marks.findIndex((k) => k.n === m.n)]; // beside the road: traffic waits for a player who stands on it

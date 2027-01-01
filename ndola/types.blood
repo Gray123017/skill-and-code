@@ -74,7 +74,7 @@ pub const EV_STOP: u32 = 4096
 
 /// Collision grid: square cells, `GRID` by `GRID`, centred on the origin.
 pub const CELL: f32 = 32.0
-pub const GRID: u32 = 100
+pub const GRID: u32 = 560
 
 @repr(C)
 pub struct Game {

@@ -24,22 +24,39 @@ pub fn hurt(mut g: Game, amount: f32) {
     }
 }
 
+/// A random stop between `near` and `far` metres away that is not `a` or `b`. When there is none, the
+/// circle grows until there is one.
+fn stop_near(mut g: Game, marks: [Mark], near: f32, far: f32, a: u32, b: u32) -> Option<u32> {
+    let reach = far
+    for _ring in 0..8 {
+        let found: u32 = 0
+        let pick: Option<u32> = .None
+        for i in 0..marks.len() {
+            let k = i.to_u32()
+            let d = dist(marks[i].x, marks[i].z, g.x, g.z)
+            if k == a || k == b || d < near || d > reach { continue }
+            found += 1
+            // Each of the stops found so far is equally likely.
+            if roll(mut g, found) == 0 { pick = .Some(k) }
+        }
+        if found > 0 { return pick }
+        reach = reach * 1.5
+    }
+    .None
+}
+
 /// Offers a passenger at a random place that is neither next door nor across town.
 pub fn new_job(mut g: Game, marks: [Mark]) {
     let n = marks.len().to_u32()
     if n < 2 { return }
     g.job = JOB_PICKUP
-    for _i in 0..24 {
-        g.job_from = roll(mut g, n)
-        let a = marks[g.job_from.to_u64()]
-        let d = dist(a.x, a.z, g.x, g.z)
-        if d > 90.0 && d < 900.0 { break }
-    }
-    for _i in 0..24 {
+    g.job_from = stop_near(mut g, marks, 90.0, 900.0, n, n) ?? roll(mut g, n)
+    for _i in 0..60 {
         g.job_to = roll(mut g, n)
         let a = marks[g.job_from.to_u64()]
         let b = marks[g.job_to.to_u64()]
-        if g.job_to != g.job_from && dist(a.x, a.z, b.x, b.z) > 450.0 { break }
+        let d = dist(a.x, a.z, b.x, b.z)
+        if g.job_to != g.job_from && d > 450.0 && d < 4500.0 { break }
     }
     if g.job_to == g.job_from { g.job_to = (g.job_from + 1) % n }
 }
@@ -53,12 +70,7 @@ pub fn next_stop(mut g: Game, marks: [Mark]) {
     let n = marks.len().to_u32()
     if n < 2 { return }
     let here = g.job_to
-    for _i in 0..40 {
-        g.job_to = roll(mut g, n)
-        let b = marks[g.job_to.to_u64()]
-        let d = dist(g.x, g.z, b.x, b.z)
-        if g.job_to != here && g.job_to != g.job_from && d > 220.0 && d < 1300.0 { break }
-    }
+    g.job_to = stop_near(mut g, marks, 220.0, 1100.0, here, g.job_from) ?? here
     if g.job_to == here { g.job_to = (here + 1) % n }
     g.job_from = here
     let b = marks[g.job_to.to_u64()]
@@ -349,14 +361,14 @@ pub fn run_police(mut g: Game, cars: [Car], dt: f32) {
 }
 
 /// Parks the player's own vehicle at the kerb beside them, as good as new.
-pub fn bring_own(mut g: Game, mut cars: [Car], nodes: [Node], ways: [Way]) {
+pub fn bring_own(mut g: Game, mut cars: [Car], nodes: [Node], ways: [Way], near_by: [u32]) {
     if g.own == 0 || nodes.len() == 0 { return }
     let i = (g.own - 1).to_u64()
     let c = cars[i]
     c.h = g.h
     c.x = g.x
     c.z = g.z
-    join_road(mut c, nodes, ways)
+    join_road(mut c, nodes, ways, near_by)
     let h = heading(nodes, c.from, c.to)
     let w = way_between(nodes, ways, c.from, c.to) ?? no_way()
     let b = nodes[c.to.to_u64()]
@@ -376,7 +388,7 @@ pub fn bring_own(mut g: Game, mut cars: [Car], nodes: [Node], ways: [Way]) {
 }
 
 /// Puts the player back at the first landmark, the hospital.
-pub fn respawn(mut g: Game, mut cars: [Car], marks: [Mark], nodes: [Node], ways: [Way]) {
+pub fn respawn(mut g: Game, mut cars: [Car], marks: [Mark], nodes: [Node], ways: [Way], near_by: [u32]) {
     if g.in_car != 0 { cars[g.car.to_u64()].mode = CAR_OFF }
     if marks.len() > 0 {
         g.x = marks[0].x
@@ -394,13 +406,13 @@ pub fn respawn(mut g: Game, mut cars: [Car], marks: [Mark], nodes: [Node], ways:
     g.job = JOB_NONE
     g.aboard = 0
     g.time = 0.0
-    bring_own(mut g, mut cars, nodes, ways)
+    bring_own(mut g, mut cars, nodes, ways, near_by)
     emit(mut g, EV_RESPAWN)
 }
 
 /// Decides which cars and people exist, then moves them.
 pub fn run_world(
-    mut g: Game, mut cars: [Car], mut peds: [Ped], nodes: [Node], ways: [Way],
+    mut g: Game, mut cars: [Car], mut peds: [Ped], nodes: [Node], ways: [Way], near_by: [u32],
     walls: [Wall], starts: [u32], humps: [Hump], dt: f32,
 ) {
     let traces = look_ahead(g, cars, nodes, ways)
@@ -415,10 +427,10 @@ pub fn run_world(
         if c.mode == CAR_OFF {
             if role == CAR_POLICE {
                 // Outside the budget: ordinary cars must never hold up the police.
-                if i - first_police < squad { spawn_car(mut g, mut cars, peds, i, role, nodes, ways) }
+                if i - first_police < squad { spawn_car(mut g, mut cars, peds, i, role, nodes, ways, near_by) }
             } else if budget > 0 {
                 budget -= 1
-                spawn_car(mut g, mut cars, peds, i, role, nodes, ways)
+                spawn_car(mut g, mut cars, peds, i, role, nodes, ways, near_by)
             }
             continue
         }
@@ -433,7 +445,7 @@ pub fn run_world(
             slide(mut c, dt)
             cars[i] = c
         } else if c.hp > 0.0 {
-            steer_car(mut g, mut cars, peds, traces, i, nodes, ways, humps, dt)
+            steer_car(mut g, mut cars, peds, traces, i, nodes, ways, near_by, humps, dt)
         } else {
             cars[i].mode = CAR_PARKED
         }
@@ -444,7 +456,7 @@ pub fn run_world(
         if p.mode == PED_OFF {
             if walkers > 0 {
                 walkers -= 1
-                spawn_ped(mut g, mut p, nodes, ways)
+                spawn_ped(mut g, mut p, nodes, ways, near_by)
             }
         } else if dist(p.x, p.z, g.x, g.z) > FORGET {
             p.mode = PED_OFF
@@ -460,13 +472,13 @@ pub fn run_world(
 
 /// One step of the whole game.
 pub fn step(
-    mut g: Game, mut cars: [Car], mut peds: [Ped], nodes: [Node], ways: [Way],
+    mut g: Game, mut cars: [Car], mut peds: [Ped], nodes: [Node], ways: [Way], near_by: [u32],
     walls: [Wall], starts: [u32], marks: [Mark], humps: [Hump], input: Input,
 ) {
     let dt = input.dt
     g.time += dt
     g.clock += dt
-    run_world(mut g, mut cars, mut peds, nodes, ways, walls, starts, humps, dt)
+    run_world(mut g, mut cars, mut peds, nodes, ways, near_by, walls, starts, humps, dt)
     if g.state == PLAYING {
         if pressed(input, BTN_ENTER) { use_door(mut g, mut cars, mut peds, walls, starts) }
         move_player(mut g, mut cars, input, walls, starts, humps)
@@ -482,7 +494,7 @@ pub fn step(
             let _ = hit_walls(mut c, walls, starts)
             cars[g.car.to_u64()] = c
         }
-        if g.state_t <= 0.0 { respawn(mut g, mut cars, marks, nodes, ways) }
+        if g.state_t <= 0.0 { respawn(mut g, mut cars, marks, nodes, ways, near_by) }
     }
     collide_all(mut g, mut cars, mut peds, walls, starts)
     if g.in_car != 0 {
@@ -497,10 +509,10 @@ pub fn step(
 /// Runs one step. The page clears `events`, `hit` and `paid` after it has read them.
 @export("g_tick")
 pub fn g_tick(
-    mut g: Game, mut cars: [Car], mut peds: [Ped], nodes: [Node], ways: [Way],
+    mut g: Game, mut cars: [Car], mut peds: [Ped], nodes: [Node], ways: [Way], near_by: [u32],
     walls: [Wall], starts: [u32], marks: [Mark], humps: [Hump], ix: f32, iz: f32, buttons: u32, dt: f32,
 ) -> u32 {
-    step(mut g, mut cars, mut peds, nodes, ways, walls, starts, marks, humps, Input { ix, iz, buttons, dt })
+    step(mut g, mut cars, mut peds, nodes, ways, near_by, walls, starts, marks, humps, Input { ix, iz, buttons, dt })
     g.events
 }
 
@@ -522,6 +534,6 @@ pub fn root() -> u32 {
     let starts: [u32; 1] = [0]
     let cars: Vec<Car> = []
     let peds: Vec<Ped> = []
-    let _ = g_tick(mut g, mut cars, mut peds, [], [], [], starts, marks, [], 0.0, 0.0, 0, 0.0)
+    let _ = g_tick(mut g, mut cars, mut peds, [], [], [], [], starts, marks, [], 0.0, 0.0, 0, 0.0)
     (std.mem.size_of<Game>() * 65536 + std.mem.size_of<Car>() * 256 + std.mem.size_of<Ped>()).to_u32()
 }

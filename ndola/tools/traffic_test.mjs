@@ -1,10 +1,10 @@
 // Traffic that behaves, at a few busy places: `node --test tools/traffic_test.mjs`. Needs web/sim.wasm.
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { probe } from './traffic_probe.mjs';
+import { map } from './city.mjs';
 
-const { marks } = JSON.parse(readFileSync(new URL('../web/map.json', import.meta.url)));
+const { marks } = map;
 
 for (const place of ['Civic Centre', 'Fire Station', 'Kansenshi Secondary School', 'Cathedral']) test(`traffic at the ${place}`, async () => {
   const r = await probe(150, marks.filter((m) => m.n === place));

@@ -1,4 +1,6 @@
 // Passenger stops: one on the kerb beside each landmark's pick-up point, facing the road.
+import { Squares } from './map.js';
+
 const M = 0.1, DEEP = 2.7; // metres from the edge of the road to the middle of the shelter
 
 const gap = (x, z, ax, az, bx, bz) => { const dx = bx - ax, dz = bz - az, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1))); return Math.hypot(x - ax - t * dx, z - az - t * dz); };
@@ -6,11 +8,11 @@ const gap = (x, z, ax, az, bx, bz) => { const dx = bx - ax, dz = bz - az, t = Ma
 /** [{ x, z, h, name, waitX, waitZ }], in the order of `map.marks`. `h` faces the road. */
 export function placeStops(map) {
   const at = (i) => [map.nodes[i * 2] * M, map.nodes[i * 2 + 1] * M];
-  const links = map.links.map(([a, b, half]) => [...at(a), ...at(b), half * M]);
+  const squares = new Squares(200); for (const [a, b, half] of map.links) { const l = [...at(a), ...at(b), half * M]; squares.cover(l[0], l[1], l[2], l[3], l); }
   return map.marks.map((m) => {
-    const x = m.rx * M, z = m.rz * M, near = links.map((l) => [gap(x, z, l[0], l[1], l[2], l[3]), l]).sort((a, b) => a[0] - b[0])[0][1];
+    const x = m.rx * M, z = m.rz * M, links = [...new Set(squares.near(x, z, 90))], near = links.map((l) => [gap(x, z, l[0], l[1], l[2], l[3]), l]).sort((a, b) => a[0] - b[0])[0][1];
     const roads = links.filter((l) => gap(x, z, l[0], l[1], l[2], l[3]) < 60);
-    const sides = []; for (const b of map.buildings) for (let i = 2; i < b.length; i += 2) { const j = i + 2 < b.length ? i + 2 : 2; if (Math.hypot(b[i] * M - x, b[i + 1] * M - z) < 80) sides.push([b[i] * M, b[i + 1] * M, b[j] * M, b[j + 1] * M]); }
+    const sides = []; for (const b of map.buildingsNear(x, z, 90)) for (let i = 2; i < b.length; i += 2) { const j = i + 2 < b.length ? i + 2 : 2; if (Math.hypot(b[i] * M - x, b[i + 1] * M - z) < 80) sides.push([b[i] * M, b[i + 1] * M, b[j] * M, b[j + 1] * M]); }
     const along = Math.atan2(near[2] - near[0], near[3] - near[1]), choices = [];
     // Slide along the road and try both kerbs; stay clear of walls and of every other road.
     for (let move = -6; move <= 6; move += 1) for (const s of [1, -1]) {

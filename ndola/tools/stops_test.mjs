@@ -1,10 +1,10 @@
 // Checks where the passenger stops stand: `node --test tools/stops_test.mjs`.
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { placeStops } from '../web/stops.js';
+import { map } from './city.mjs';
 
-const map = JSON.parse(readFileSync(new URL('../web/map.json', import.meta.url))), stops = placeStops(map);
+const stops = placeStops(map);
 
 test('every landmark has a stop', () => assert.deepEqual(stops.map((s) => s.name), map.marks.map((m) => m.n)));
 for (const [i, s] of stops.entries()) test(`${s.name}: beside the road, clear of walls, in reach of a waiting car`, () => {

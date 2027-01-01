@@ -15,12 +15,13 @@ pub const BRAKE: f32 = 9.5
 /// Two paths closer than this cannot be driven at the same time.
 pub const APART: f32 = 2.5
 
-/// A random road point in the ring around the player where things may appear.
-pub fn spawn_point(mut g: Game, nodes: [Node], tries: u32) -> Option<u32> {
-    if nodes.len() == 0 { return .None }
+/// A random road point in the ring around the player where things may appear. `near` lists the nodes
+/// around the player, because the city has far too many to try them all.
+pub fn spawn_point(mut g: Game, nodes: [Node], near_by: [u32], tries: u32) -> Option<u32> {
+    if near_by.len() == 0 { return .None }
     let near: f32 = if g.time < 1.0 { 18.0 } else { SPAWN_NEAR }
     for _i in 0..tries {
-        let k = roll(mut g, nodes.len().to_u32())
+        let k = near_by[roll(mut g, near_by.len().to_u32()).to_u64()]
         let n = nodes[k.to_u64()]
         let d = dist(n.x, n.z, g.x, g.z)
         if d > near && d < SPAWN_FAR && n.count > 0 { return .Some(k) }
@@ -28,8 +29,8 @@ pub fn spawn_point(mut g: Game, nodes: [Node], tries: u32) -> Option<u32> {
     .None
 }
 
-pub fn spawn_car(mut g: Game, mut cars: [Car], peds: [Ped], i: u64, mode: u32, nodes: [Node], ways: [Way]) {
-    let .Some(at) = spawn_point(mut g, nodes, 40) else { return }
+pub fn spawn_car(mut g: Game, mut cars: [Car], peds: [Ped], i: u64, mode: u32, nodes: [Node], ways: [Way], near_by: [u32]) {
+    let .Some(at) = spawn_point(mut g, nodes, near_by, 40) else { return }
     let n = nodes[at.to_u64()]
     let w = ways[(n.first + roll(mut g, n.count)).to_u64()]
     // Short pieces lie inside junctions. Nothing starts there.
@@ -348,7 +349,7 @@ pub fn safe_speed(g: Game, mut c: Car, cars: [Car], peds: [Ped], traces: [Trace]
 
 /// Moves one traffic or police car for one step.
 pub fn steer_car(
-    mut g: Game, mut cars: [Car], peds: [Ped], traces: [Trace], i: u64, nodes: [Node], ways: [Way],
+    mut g: Game, mut cars: [Car], peds: [Ped], traces: [Trace], i: u64, nodes: [Node], ways: [Way], near_by: [u32],
     humps: [Hump], dt: f32,
 ) {
     let c = cars[i]
@@ -377,7 +378,7 @@ pub fn steer_car(
     let range = dist(c.x, c.z, g.x, g.z)
     let direct = police && range < 38.0 && c.stuck < 2.0
     let t = traces[i]
-    if !t.on || (!direct && !(t.rem < 120.0 && t.rem > -30.0)) { join_road(mut c, nodes, ways) }
+    if !t.on || (!direct && !(t.rem < 120.0 && t.rem > -30.0)) { join_road(mut c, nodes, ways, near_by) }
     let w: Way = way_between(nodes, ways, c.from, c.to) ?? no_way()
     let goal = if direct { Mark { x: g.x, z: g.z } } else { trace_at(t, 2.4 + c.speed * 0.38) }
     let want_h = std.f32.atan2(goal.x - c.x, goal.z - c.z)
@@ -438,7 +439,7 @@ pub fn steer_car(
     if direct {
         // Remember where the road is, for when the player gets away.
         let n = nodes[c.to.to_u64()]
-        if dist(n.x, n.z, c.x, c.z) > 30.0 { join_road(mut c, nodes, ways) }
+        if dist(n.x, n.z, c.x, c.z) > 30.0 { join_road(mut c, nodes, ways, near_by) }
     } else if t.on {
         let bend = if t.bend < 0.0 { -t.bend } else { t.bend }
         if t.rem - c.speed * dt < 0.1 + 2.3 * std.f32.min(1.0, bend) { next_way(g, mut c, nodes, ways) }
@@ -467,8 +468,8 @@ pub fn next_way(g: Game, mut c: Car, nodes: [Node], ways: [Way]) {
 }
 
 /// Puts a car that has lost its road on the one nearest to it.
-pub fn join_road(mut c: Car, nodes: [Node], ways: [Way]) {
-    let k = nearest_node(nodes, c.x, c.z)
+pub fn join_road(mut c: Car, nodes: [Node], ways: [Way], near_by: [u32]) {
+    let k = nearest_node(nodes, near_by, c.x, c.z)
     let n = nodes[k.to_u64()]
     let best: f32 = -2.0
     for i in 0..n.count {
@@ -487,14 +488,25 @@ pub fn join_road(mut c: Car, nodes: [Node], ways: [Way]) {
     c.shift = 0.0
 }
 
-pub fn nearest_node(nodes: [Node], x: f32, z: f32) -> u32 {
+pub fn nearest_node(nodes: [Node], near_by: [u32], x: f32, z: f32) -> u32 {
     let best: u32 = 0
     let best_d: f32 = 1000000.0
-    for i in 0..nodes.len() {
-        let d = dist(nodes[i].x, nodes[i].z, x, z)
-        if d < best_d && nodes[i].count > 0 {
+    for k in 0..near_by.len() {
+        let n = nodes[near_by[k].to_u64()]
+        let d = dist(n.x, n.z, x, z)
+        if d < best_d && n.count > 0 {
             best_d = d
-            best = i.to_u32()
+            best = near_by[k]
+        }
+    }
+    // Somewhere else altogether, as after waking up in hospital: look at the whole city.
+    if best_d > 120.0 {
+        for i in 0..nodes.len() {
+            let d = dist(nodes[i].x, nodes[i].z, x, z)
+            if d < best_d && nodes[i].count > 0 {
+                best_d = d
+                best = i.to_u32()
+            }
         }
     }
     best

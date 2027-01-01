@@ -1,6 +1,7 @@
 // Directions: the best way by road from the player to a place, and what to do next on it.
 // Headings are as in ../types.blood: `h` faces (sin h, cos h) and a larger `h` is further left.
 import { turn } from './sim.js';
+import { Squares } from './map.js';
 
 const M = 0.1;
 const OFF = 28; // metres from the route at which the driver has left it
@@ -17,6 +18,7 @@ export class Route {
     });
     this.ways = Array.from({ length: this.n }, () => []);
     for (const l of this.links) { this.ways[l.a].push({ to: l.b, link: l, wrong: false }); this.ways[l.b].push({ to: l.a, link: l, wrong: l.oneway }); }
+    this.squares = new Squares(80); for (const l of this.links) this.squares.cover(l.ax, l.az, l.bx, l.bz, l);
     this.searches = 0; this.clear();
   }
 
@@ -24,13 +26,15 @@ export class Route {
 
   /** The road piece at (x, z). With a heading, a one-way street facing it wins over one that does not. */
   link(x, z, h) {
-    let best = null, d = 1e9;
-    for (const l of this.links) {
+    let best = null, d = 1e9; const S = this.squares, cx = Math.floor(x / S.size), cz = Math.floor(z / S.size);
+    const look = (l) => {
       const t = l.len ? Math.max(0, Math.min(1, ((x - l.ax) * (l.bx - l.ax) + (z - l.az) * (l.bz - l.az)) / (l.len * l.len))) : 0;
       let e = Math.hypot(x - l.ax - t * (l.bx - l.ax), z - l.az - t * (l.bz - l.az));
       if (h !== undefined && l.oneway && Math.cos(turn(l.h, h)) < 0) e += 8;
       if (e < d) { d = e; best = { l, t }; }
-    }
+    };
+    // Squares round the place, ring by ring, until nothing further out can be nearer.
+    for (let r = 0; r < 200 && !(best && d <= (r - 1) * S.size); r++) for (let i = -r; i <= r; i++) for (let j = -r; j <= r; j += Math.abs(i) === r ? 1 : Math.max(1, r * 2)) for (const l of S.at(cx + i, cz + j) ?? []) look(l);
     return best;
   }
 
@@ -42,10 +46,11 @@ export class Route {
   search(x, z, h, goal) {
     this.searches++;
     const from = this.link(x, z, h), to = this.link(goal.x, goal.z), back = new Array(this.n), cost = new Float64Array(this.n).fill(Infinity), heap = [];
-    const push = (c, i) => { let k = heap.length; heap.push([c, i]); while (k) { const p = (k - 1) >> 1; if (heap[p][0] <= c) break; heap[k] = heap[p]; k = p; } heap[k] = [c, i]; };
+    // Ordered by the way so far plus the straight line to the goal, so that the search heads there.
+    const push = (c, i, sofar) => { let k = heap.length; heap.push([c, i, sofar]); while (k) { const p = (k - 1) >> 1; if (heap[p][0] <= c) break; heap[k] = heap[p]; k = p; } heap[k] = [c, i, sofar]; };
     const pop = () => { const top = heap[0], end = heap.pop(); if (heap.length) { let k = 0; for (;;) { let c = k * 2 + 1; if (c >= heap.length) break; if (c + 1 < heap.length && heap[c + 1][0] < heap[c][0]) c++; if (heap[c][0] >= end[0]) break; heap[k] = heap[c]; k = c; } heap[k] = end; } return top; };
     const round = (forward) => (Math.cos(turn(from.l.h, h)) * (forward ? 1 : -1) < -0.5 ? TURN_ROUND : 0);
-    const reach = (i, c, via) => { if (c < cost[i]) { cost[i] = c; back[i] = via; push(c, i); } };
+    const reach = (i, c, via) => { if (c < cost[i]) { cost[i] = c; back[i] = via; push(c + Math.hypot(this.map.nodes[i * 2] * M - goal.x, this.map.nodes[i * 2 + 1] * M - goal.z), i, c); } };
     reach(from.l.b, this.cost(from.l, 1 - from.t, false) + round(true), { link: from.l, prev: -1, wrong: false });
     reach(from.l.a, this.cost(from.l, from.t, from.l.oneway) + round(false), { link: from.l, prev: -1, wrong: from.l.oneway });
     // The last piece: along the goal's link from either end, or straight there on the same link.
@@ -53,7 +58,7 @@ export class Route {
     const finish = (c, i, wrong) => { if (c < best) { best = c; last = { i, wrong }; } };
     if (from.l === to.l) { const ahead = to.t >= from.t; finish(this.cost(to.l, Math.abs(to.t - from.t), !ahead && to.l.oneway) + round(ahead), -1, !ahead && to.l.oneway); }
     while (heap.length) {
-      const [c, i] = pop(); if (c >= best) break; if (c > cost[i]) continue;
+      const [f, i, c] = pop(); if (f >= best + 1) break; if (c > cost[i]) continue;
       if (i === to.l.a) finish(c + this.cost(to.l, to.t, false), i, false);
       if (i === to.l.b) finish(c + this.cost(to.l, 1 - to.t, to.l.oneway), i, to.l.oneway);
       for (const w of this.ways[i]) reach(w.to, c + this.cost(w.link, 1, w.wrong), { link: w.link, prev: i, wrong: w.wrong });

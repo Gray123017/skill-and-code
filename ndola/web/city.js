@@ -1,22 +1,17 @@
 // The parts of the city that never move: ground, roads, buildings, trees and lamps.
 import * as THREE from 'three';
 import * as T from './textures.js';
+import { Squares } from './map.js';
 import { placeStops } from './stops.js';
 import { Furniture } from './furniture.js';
 import { mergeGeometries } from './vendor/jsm/utils/BufferGeometryUtils.js';
 
-const CHUNK = 260;
 const M = 0.1; // map units are decimetres
 
-/** Collects triangles per material and per map square, so that hidden squares are skipped. */
+/** Collects triangles per material for one square of the city. */
 class Mesher {
   constructor() { this.parts = new Map(); }
-  part(material, x, z) {
-    const key = `${material}|${Math.floor(x / CHUNK)}|${Math.floor(z / CHUNK)}`;
-    let p = this.parts.get(key);
-    if (!p) this.parts.set(key, p = { material, pos: [], uv: [], col: [], nor: [], idx: [] });
-    return p;
-  }
+  part(material) { let p = this.parts.get(material); if (!p) this.parts.set(material, p = { material, pos: [], uv: [], col: [], nor: [], idx: [] }); return p; }
   build(materials, group, { shadow = true, order = {} } = {}) {
     for (const p of this.parts.values()) {
       const g = new THREE.BufferGeometry();
@@ -26,10 +21,7 @@ class Mesher {
       g.setAttribute('normal', new THREE.Float32BufferAttribute(p.nor, 3));
       g.setIndex(p.idx);
       const m = new THREE.Mesh(g, materials[p.material]);
-      m.castShadow = shadow; m.receiveShadow = true;
-      m.matrixAutoUpdate = false;
-      m.renderOrder = order[p.material] ?? 0;
-      group.add(m);
+      m.castShadow = shadow; m.receiveShadow = true; m.matrixAutoUpdate = false; m.renderOrder = order[p.material] ?? 0; group.add(m);
     }
   }
 }
@@ -70,7 +62,7 @@ function building(mesh, b, rnd) {
   const wall = (material, a, c, y0, y1, bays, offset, v0, v1, foot) => {
     const len = Math.hypot(c[0] - a[0], c[1] - a[1]) || 1, nx = -(c[1] - a[1]) / len, nz = (c[0] - a[0]) / len;
     const u0 = bays ? offset / 4 : 0.01, u1 = bays ? (offset + bays) / 4 : 0.03, low = shade(colour, foot ? 0.62 : 1);
-    quad(mesh.part(material, cx, cz), [a[0], y0, a[1]], [a[0], y1, a[1]], [c[0], y1, c[1]], [c[0], y0, c[1]],
+    quad(mesh.part(material), [a[0], y0, a[1]], [a[0], y1, a[1]], [c[0], y1, c[1]], [c[0], y0, c[1]],
       [u1, v0, u1, v1, u0, v1, u0, v0], [low, colour, colour, low], [-nx, 0, -nz]);
   };
   for (let i = 0; i < n; i++) {
@@ -85,11 +77,11 @@ function building(mesh, b, rnd) {
   const contour = pts.map((p) => new THREE.Vector2(p[0], p[1]));
   const cap = (material, ring, y, scale, tint) => {
     for (const [i, j, k] of THREE.ShapeUtils.triangulateShape(ring.map((p) => new THREE.Vector2(p[0], p[1])), [])) {
-      triangle(mesh.part(material, cx, cz), [ring[i][0], y, ring[i][1]], [ring[j][0], y, ring[j][1]], [ring[k][0], y, ring[k][1]], scale, tint);
+      triangle(mesh.part(material), [ring[i][0], y, ring[i][1]], [ring[j][0], y, ring[j][1]], [ring[k][0], y, ring[k][1]], scale, tint);
     }
   };
   if (style === 1) { cap('concrete', pts, height + 0.05, 0.25, [0.62, 0.6, 0.57]); return; }
-  const tint = pick(ROOF), p = mesh.part('iron', cx, cz), area = Math.abs(THREE.ShapeUtils.area(contour)), sign = THREE.ShapeUtils.area(contour) > 0 ? 1 : -1;
+  const tint = pick(ROOF), p = mesh.part('iron'), area = Math.abs(THREE.ShapeUtils.area(contour)), sign = THREE.ShapeUtils.area(contour) > 0 ? 1 : -1;
   // Move each corner along its two walls' normals: outward for the eaves, inward for the ridge.
   const offset = (d) => pts.map((q, i) => {
     const a = pts[(i + n - 1) % n], c = pts[(i + 1) % n], l1 = Math.hypot(q[0] - a[0], q[1] - a[1]) || 1, l2 = Math.hypot(c[0] - q[0], c[1] - q[1]) || 1;
@@ -116,26 +108,26 @@ function building(mesh, b, rnd) {
   }
 }
 
-/** A flat strip along a polyline, with mitred corners. */
-function ribbon(mesh, material, pts, half, y, vscale) {
-  const n = pts.length, left = [], right = [], along = [0];
-  for (let i = 0; i < n; i++) {
+/** A flat strip along a polyline, with mitred corners: only the pieces that `list` names. */
+function ribbon(mesh, material, pts, half, y, vscale, list) {
+  const n = pts.length, white = [1, 1, 1]; let sofar = 0, done = 0;
+  const edge = (i) => {
     const a = pts[Math.max(0, i - 1)], b = pts[i], c = pts[Math.min(n - 1, i + 1)];
     const d1 = i ? [b[0] - a[0], b[1] - a[1]] : [c[0] - b[0], c[1] - b[1]], d2 = i < n - 1 ? [c[0] - b[0], c[1] - b[1]] : d1;
     const l1 = Math.hypot(...d1) || 1, l2 = Math.hypot(...d2) || 1, n1 = [d1[1] / l1, -d1[0] / l1], n2 = [d2[1] / l2, -d2[0] / l2];
     const k = half / Math.max(0.6, 1 + n1[0] * n2[0] + n1[1] * n2[1]), ox = (n1[0] + n2[0]) * k, oz = (n1[1] + n2[1]) * k;
-    left.push([b[0] + ox, y, b[1] + oz]); right.push([b[0] - ox, y, b[1] - oz]);
-    if (i) along.push(along[i - 1] + l1);
-  }
-  const white = [1, 1, 1];
-  for (let i = 0; i < n - 1; i++) {
-    const p = mesh.part(material, pts[i][0], pts[i][1]), v0 = along[i] * vscale, v1 = along[i + 1] * vscale;
-    quad(p, left[i], right[i], right[i + 1], left[i + 1], [0, v0, 1, v0, 1, v1, 0, v1], [white, white, white, white], [0, 1, 0]);
+    return [[b[0] + ox, y, b[1] + oz], [b[0] - ox, y, b[1] - oz]];
+  };
+  const p = mesh.part(material);
+  for (const i of list ?? pts.keys()) {
+    if (i >= n - 1) continue; while (done < i) { sofar += Math.hypot(pts[done + 1][0] - pts[done][0], pts[done + 1][1] - pts[done][1]); done++; }
+    const len = Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]), v0 = sofar * vscale, v1 = (sofar + len) * vscale, [l0, r0] = edge(i), [l1, r1] = edge(i + 1);
+    quad(p, l0, r0, r1, l1, [0, v0, 1, v0, 1, v1, 0, v1], [white, white, white, white], [0, 1, 0]);
   }
 }
 
 function disc(mesh, material, x, z, r, y) {
-  const p = mesh.part(material, x, z), i = p.pos.length / 3, N = 20;
+  const p = mesh.part(material), i = p.pos.length / 3, N = 20;
   for (let k = 0; k <= N; k++) {
     const a = k / N * Math.PI * 2, px = k ? Math.cos(a) * r : 0, pz = k ? Math.sin(a) * r : 0;
     p.pos.push(x + px, y, z + pz); p.nor.push(0, 1, 0); p.col.push(1, 1, 1); p.uv.push(0.3 + px * 0.02, pz / 12);
@@ -145,84 +137,74 @@ function disc(mesh, material, x, z, r, y) {
 
 const pairs = (list) => { const out = []; for (let i = 0; i < list.length; i += 2) out.push([list[i] * M, list[i + 1] * M]); return out; };
 
-/** Paints where the ground is grass and where it is bare red earth: worn beside roads and houses. */
-function groundMask(map) {
-  const [hw, hh] = map.size.map((v) => v * M + 400), c = document.createElement('canvas'), S = 2048, g = c.getContext('2d'), rnd = T.random(77);
-  c.width = S; c.height = Math.round(S * hh / hw);
-  const k = S / (hw * 2), X = (x) => (x + hw) * k, Z = (z) => (z + hh) * k;
-  g.fillStyle = '#000'; g.fillRect(0, 0, S, c.height);
-  for (let i = 0; i < 900; i++) {
-    const x = rnd() * S, y = rnd() * c.height, r = 20 + rnd() * 90, f = g.createRadialGradient(x, y, 0, x, y, r);
-    f.addColorStop(0, `rgba(255,255,255,${0.15 + rnd() * 0.3})`); f.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = f; g.fillRect(x - r, y - r, r * 2, r * 2);
-  }
-  // The business district is trodden earth more than lawn.
-  const town = g.createRadialGradient(X(488), Z(276), 0, X(488), Z(276), 620 * k);
-  town.addColorStop(0, 'rgba(255,255,255,.42)'); town.addColorStop(0.6, 'rgba(255,255,255,.3)'); town.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = town; g.fillRect(0, 0, S, c.height);
-  g.lineCap = g.lineJoin = 'round';
-  for (const r of map.roads) {
-    g.strokeStyle = 'rgba(255,255,255,.75)'; g.lineWidth = (r.w * M * 2 + 6) * k; g.beginPath();
-    pairs(r.p).forEach(([x, z], i) => g[i ? 'lineTo' : 'moveTo'](X(x), Z(z))); g.stroke();
-  }
-  g.fillStyle = 'rgba(255,255,255,.55)'; g.strokeStyle = 'rgba(255,255,255,.45)'; g.lineWidth = 7 * k;
-  for (const b of map.buildings) { g.beginPath(); pairs(b.slice(2)).forEach(([x, z], i) => g[i ? 'lineTo' : 'moveTo'](X(x), Z(z))); g.closePath(); g.fill(); g.stroke(); }
-  g.fillStyle = '#000';
-  for (const p of map.pitches) { g.beginPath(); pairs(p).forEach(([x, z], i) => g[i ? 'lineTo' : 'moveTo'](X(x), Z(z))); g.fill(); }
-  // One blur for the finished picture: a filter on every stroke would take minutes.
-  const soft = document.createElement('canvas'), sg = soft.getContext('2d');
-  soft.width = S; soft.height = c.height; sg.filter = 'blur(2px)'; sg.drawImage(c, 0, 0);
-  const t = T.texture(soft, false, false);
-  t.flipY = false;
-  return { t, hw, hh };
+/** What lies in each square: pieces of road and rail, junctions, pitches. */
+function sortByTile(map) {
+  const S = map.side, tiles = new Squares(S), get = (x, z) => { const i = Math.floor(x / S), j = Math.floor(z / S); let t = tiles.at(i, j); if (!t) { tiles.add(i, j, { roads: new Map(), rails: new Map(), discs: [], pitches: [] }); t = tiles.at(i, j); } return t[0]; };
+  const pieces = (kind, k, p) => { for (let i = 0; i + 3 < p.length; i += 2) { const into = get(p[i] * M, p[i + 1] * M)[kind], l = into.get(k); if (l) l.push(i / 2); else into.set(k, [i / 2]); } };
+  map.roads.forEach((r, k) => pieces('roads', k, r.p)); map.rails.forEach((r, k) => pieces('rails', k, r));
+  const degree = new Uint8Array(map.nodes.length / 2), widest = new Float32Array(degree.length), gravel = new Uint8Array(degree.length).fill(1);
+  for (const [a, b, half, , road] of map.links) for (const i of [a, b]) { degree[i]++; widest[i] = Math.max(widest[i], half * M); if (!map.roads[road].d) gravel[i] = 0; }
+  degree.forEach((d, i) => { if (d > 2) { const x = map.nodes[i * 2] * M, z = map.nodes[i * 2 + 1] * M; get(x, z).discs.push([x, z, widest[i] * 1.12, gravel[i]]); } });
+  for (const p of map.pitches) get(p[0] * M, p[1] * M).pitches.push(p);
+  return tiles;
 }
 
-/** `plan` is what junctions.js found out about the roads. */
+/** Paints where the ground of one square is grass and where it is bare red earth: worn beside roads and houses. */
+const MASK = 128, EDGE = 8; // pixels, and how many of them lie outside the square so that neighbours meet
+function groundMask(map, i, j, near, crowd) {
+  const S = map.side, c = document.createElement('canvas'), g = c.getContext('2d'), k = (MASK - EDGE * 2) / S; c.width = c.height = MASK;
+  // Crowded compounds are trodden earth, suburbs are lawns: blended from corner to corner.
+  const base = document.createElement('canvas'); base.width = base.height = 2; const b = base.getContext('2d');
+  for (const [p, q] of [[0, 0], [1, 0], [0, 1], [1, 1]]) { let n = 0; for (const [u, v] of [[-1, -1], [0, -1], [-1, 0], [0, 0]]) n += crowd(i + p + u, j + q + v); b.fillStyle = `rgba(255,255,255,${Math.min(0.62, n / 4 / 190)})`; b.fillRect(p, q, 1, 1); }
+  g.fillStyle = '#000'; g.fillRect(0, 0, MASK, MASK); g.imageSmoothingEnabled = true; g.drawImage(base, 0, 0, MASK, MASK);
+  g.setTransform(k, 0, 0, k, EDGE - i * S * k, EDGE - j * S * k); g.lineCap = g.lineJoin = 'round';
+  const path = (p, from = 0) => { g.beginPath(); for (let n = from; n < p.length; n += 2) g[n === from ? 'moveTo' : 'lineTo'](p[n] * M, p[n + 1] * M); };
+  g.strokeStyle = 'rgba(255,255,255,.75)'; for (const t of near.sorted) for (const [r, list] of t.roads) { const q = map.roads[r]; g.lineWidth = q.w * M * 2 + 6; g.beginPath(); for (const n of list) { g.moveTo(q.p[n * 2] * M, q.p[n * 2 + 1] * M); g.lineTo(q.p[n * 2 + 2] * M, q.p[n * 2 + 3] * M); } g.stroke(); }
+  g.fillStyle = 'rgba(255,255,255,.55)'; g.strokeStyle = 'rgba(255,255,255,.45)'; g.lineWidth = 7; for (const h of near.buildings) { path(h, 2); g.closePath(); g.fill(); g.stroke(); }
+  g.fillStyle = '#000'; for (const t of near.sorted) for (const p of t.pitches) { path(p); g.fill(); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.NoColorSpace; t.flipY = false; t.generateMipmaps = false; t.minFilter = THREE.LinearFilter; return t;
+}
+
+/**
+ * The city in squares: those near the player are built, one each frame, and far ones are taken away.
+ * `plan` is what junctions.js found out about the roads.
+ */
 export function buildCity(map, scene, plan) {
-  const group = new THREE.Group(), glow = T.glow(), night = [];
+  const group = new THREE.Group(), glow = T.glow(), night = [], S = map.side;
   scene.add(group);
 
   // Ground: grass and soil blended by a painted mask, at two scales so that no tiling shows.
-  const mask = groundMask(map), grassMap = T.texture(T.grass()), soilMap = T.texture(T.soil());
-  const ground = new THREE.MeshStandardMaterial({ map: grassMap, normalMap: T.bumps(T.soil(), 1.4), roughness: 1 });
-  ground.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, { soilMap: { value: soilMap }, maskMap: { value: mask.t }, extent: { value: new THREE.Vector2(mask.hw, mask.hh) } });
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vGround;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvGround = (modelMatrix * vec4(position, 1.0)).xz;');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vGround; uniform sampler2D soilMap, maskMap; uniform vec2 extent;')
-      .replace('#include <map_fragment>', `
-        vec3 far = texture2D(map, vGround / 61.0).rgb, farSoil = texture2D(soilMap, vGround / 47.0).rgb;
-        vec3 g = texture2D(map, vGround / 5.0).rgb * (far * 1.5 + 0.55), e = texture2D(soilMap, vGround / 6.0).rgb * (farSoil * 1.3 + 0.55);
-        float m = texture2D(maskMap, vGround / extent * 0.5 + 0.5).r;
-        m = smoothstep(0.28, 0.62, m + (texture2D(soilMap, vGround / 9.0).r - 0.55) * 0.5);
-        diffuseColor.rgb *= mix(g, e, m);`);
+  const grassMap = T.texture(T.grass()), soilMap = T.texture(T.soil()), groundBumps = T.bumps(T.soil(), 1.4);
+  const ground = (mask, extra) => {
+    const m = new THREE.MeshStandardMaterial({ map: grassMap, normalMap: groundBumps, roughness: 1, ...extra });
+    m.onBeforeCompile = (s) => {
+      Object.assign(s.uniforms, { soilMap: { value: soilMap }, maskMap: { value: mask?.t ?? null }, corner: { value: new THREE.Vector3(mask?.x ?? 0, mask?.z ?? 0, mask ? 1 : 0) } });
+      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vGround;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvGround = (modelMatrix * vec4(position, 1.0)).xz;');
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vGround; uniform sampler2D soilMap, maskMap; uniform vec3 corner;')
+        .replace('#include <map_fragment>', `
+          vec3 far = texture2D(map, vGround / 61.0).rgb, farSoil = texture2D(soilMap, vGround / 47.0).rgb;
+          vec3 g = texture2D(map, vGround / 5.0).rgb * (far * 1.5 + 0.55), e = texture2D(soilMap, vGround / 6.0).rgb * (farSoil * 1.3 + 0.55);
+          float m = corner.z > 0.5 ? texture2D(maskMap, (vGround - corner.xy) * ${((MASK - EDGE * 2) / S / MASK).toFixed(8)} + ${(EDGE / MASK).toFixed(8)}).r : 0.1;
+          m = smoothstep(0.28, 0.62, m + (texture2D(soilMap, vGround / 9.0).r - 0.55) * 0.5 + (texture2D(soilMap, vGround / 233.0).r - 0.5) * 0.9);
+          diffuseColor.rgb *= mix(g, e, m);`);
+    };
+    return m;
   };
-  const plane = new THREE.Mesh(new THREE.PlaneGeometry(7000, 7000, 70, 70).rotateX(-Math.PI / 2), ground);
-  plane.geometry.attributes.uv.array.forEach((_, i, a) => { a[i] *= 1400; });
-  plane.receiveShadow = true; plane.renderOrder = -20; plane.position.y = -0.02;
-  group.add(plane);
+  const floor = (size, cuts, repeat) => { const g = new THREE.PlaneGeometry(size, size, cuts, cuts).rotateX(-Math.PI / 2); g.attributes.uv.array.forEach((_, i, a) => { a[i] *= repeat; }); return g; };
+  // Far away, one wide sheet that goes along with the player; near, a square with its own mask on top.
+  const plane = new THREE.Mesh(floor(7168, 70, 1400), ground(null)); plane.receiveShadow = true; plane.renderOrder = -20; plane.position.y = -0.02; group.add(plane);
+  const square = floor(S, 6, S / 5.12).translate(S / 2, 0, S / 2);
 
   // Roads are layers on the ground: small ones first, then main roads, then junctions. They are drawn
   // straight after the ground and before all else, so they need no depth test, which could not tell
   // surfaces this close apart.
-  const flat = (canvas, extra) => new THREE.MeshStandardMaterial({ map: T.texture(canvas), normalMap: T.bumps(canvas, 1.1), roughness: 0.86, vertexColors: true, depthWrite: false, depthFunc: THREE.AlwaysDepth, ...extra });
-  const plain = T.asphalt(null), two = T.asphalt('two-way'), one = T.asphalt('one-way');
-  const roadMats = { path: flat(T.soil()), plain: flat(plain), two: flat(two), one: flat(one), main: flat(two), junction: flat(plain), kerb: flat(T.concrete()), ballast: flat(T.concrete(), { color: 0x9a8f86 }), pitch: flat(T.grass(), { color: 0xa9c890 }) };
-  const roads = new Mesher(), widest = new Map();
-  for (const r of map.roads) {
-    const pts = pairs(r.p), half = r.w * M;
-    if (r.c < 3) ribbon(roads, 'kerb', pts, half + 2, 0.005, 0.25);
-    ribbon(roads, r.c === 4 ? 'plain' : r.o ? 'one' : r.c < 2 ? 'main' : 'two', pts, half, 0.01, 1 / 12);
-  }
-  const degree = new Map();
-  for (const [a, b, half] of map.links) for (const i of [a, b]) { degree.set(i, (degree.get(i) ?? 0) + 1); widest.set(i, Math.max(widest.get(i) ?? 0, half * M)); }
-  for (const [i, d] of degree) if (d > 2) disc(roads, 'junction', map.nodes[i * 2] * M, map.nodes[i * 2 + 1] * M, widest.get(i) * 1.12, 0.012);
-  for (const p of map.pitches) {
-    const ring = pairs(p), c = ring[0];
-    for (const [i, j, k] of THREE.ShapeUtils.triangulateShape(ring.map((q) => new THREE.Vector2(...q)), [])) triangle(roads.part('pitch', ...c), [ring[i][0], 0.005, ring[i][1]], [ring[j][0], 0.005, ring[j][1]], [ring[k][0], 0.005, ring[k][1]], 0.15, [1, 1, 1]);
-  }
-  for (const r of map.rails) ribbon(roads, 'ballast', pairs(r), 1.7, 0.006, 0.3);
-  roads.build(roadMats, group, { shadow: false, order: { pitch: -16, ballast: -15, kerb: -14, plain: -13, two: -12, one: -12, main: -11, junction: -10 } });
+  const onTop = { depthWrite: false, depthFunc: THREE.AlwaysDepth };
+  const flat = (canvas, extra) => new THREE.MeshStandardMaterial({ map: T.texture(canvas), normalMap: T.bumps(canvas, 1.1), roughness: 0.86, vertexColors: true, ...onTop, ...extra });
+  const plain = T.asphalt(null), two = T.asphalt('two-way'), one = T.asphalt('one-way'), soil = T.soil();
+  const roadMats = { path: flat(soil, { color: 0xd8b79a, roughness: 1 }), plain: flat(plain), two: flat(two), one: flat(one), main: flat(two), junction: flat(plain), kerb: flat(T.concrete()), ballast: flat(T.concrete(), { color: 0x9a8f86 }), pitch: flat(T.grass(), { color: 0xa9c890 }) };
+  const order = { pitch: -16, ballast: -15, kerb: -14, path: -13.5, plain: -13, two: -12, one: -12, main: -11, junction: -10 };
 
-  // Buildings.
-  const rnd = T.random(2024), mesh = new Mesher(), mats = {};
+  const mats = {};
   for (const style of ['house', 'office', 'shop', 'shed']) {
     const t = T.facade(style);
     mats[style] = new THREE.MeshStandardMaterial({ map: t.map, roughnessMap: t.roughnessMap, metalnessMap: t.metalnessMap, metalness: 1, roughness: 1, emissiveMap: t.emissiveMap, emissive: 0xffffff, emissiveIntensity: 0, vertexColors: true, side: THREE.DoubleSide });
@@ -232,20 +214,55 @@ export function buildCity(map, scene, plan) {
   mats.iron = new THREE.MeshStandardMaterial({ map: T.texture(ironCanvas), normalMap: T.bumps(ironCanvas, 2.2), roughness: 0.55, metalness: 0.35, vertexColors: true, side: THREE.DoubleSide });
   mats.concrete = new THREE.MeshStandardMaterial({ map: T.texture(T.concrete()), roughness: 0.95, vertexColors: true, side: THREE.DoubleSide });
   mats.steel = new THREE.MeshStandardMaterial({ color: 0x8d8a86, roughness: 0.35, metalness: 0.9, vertexColors: true });
-  for (const b of map.buildings) building(mesh, b, rnd);
-  for (const r of map.rails) for (const side of [-0.55, 0.55]) {
-    const pts = pairs(r).map((p, i, all) => { const a = all[Math.max(0, i - 1)], c = all[Math.min(all.length - 1, i + 1)], l = Math.hypot(c[0] - a[0], c[1] - a[1]) || 1; return [p[0] + (c[1] - a[1]) / l * side, p[1] - (c[0] - a[0]) / l * side]; });
-    ribbon(mesh, 'steel', pts, 0.05, 0.14, 1);
-  }
-  mesh.build(mats, group);
+
+  const sorted = sortByTile(map), none = { roads: new Map(), rails: new Map(), discs: [], pitches: [] }, lists = new Map(), key = (i, j) => `${i},${j}`;
+  /** The buildings and trees of a square, kept while it is near. */
+  const contents = (i, j) => { const k = key(i, j); let t = lists.get(k); if (!t) lists.set(k, t = map.tile(i, j)); return t; };
+
+  const raise = (i, j) => {
+    const g = new THREE.Group(), here = sorted.at(i, j)?.[0] ?? none, rnd = T.random((i + 500) * 1009 + j), roads = new Mesher(), mesh = new Mesher(), around = { sorted: [], buildings: [] };
+    for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) { const t = sorted.at(i + a, j + b)?.[0]; if (t) around.sorted.push(t); const own = !a && !b, x0 = (i * S - 12) / M, x1 = (i * S + S + 12) / M, z0 = (j * S - 12) / M, z1 = (j * S + S + 12) / M; for (const h of contents(i + a, j + b).buildings) if (own || (h[2] > x0 && h[2] < x1 && h[3] > z0 && h[3] < z1)) around.buildings.push(h); }
+    const mask = groundMask(map, i, j, around, (a, b) => contents(a, b).buildings.length), sheet = new THREE.Mesh(square, ground({ t: mask, x: i * S, z: j * S }, onTop));
+    sheet.position.set(i * S, -0.015, j * S); sheet.receiveShadow = true; sheet.renderOrder = -19; g.add(sheet);
+    for (const [k, list] of here.roads) {
+      const r = map.roads[k], pts = pairs(r.p), half = r.w * M;
+      if (r.c < 3 && !r.d) ribbon(roads, 'kerb', pts, half + 2, 0.005, 0.25, list);
+      ribbon(roads, r.d ? 'path' : r.c === 4 ? 'plain' : r.o ? 'one' : r.c < 2 ? 'main' : 'two', pts, half, 0.01, 1 / 12, list);
+    }
+    for (const [x, z, r, gravel] of here.discs) disc(roads, gravel ? 'path' : 'junction', x, z, r, 0.012);
+    for (const p of here.pitches) { const ring = pairs(p); for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(ring.map((q) => new THREE.Vector2(...q)), [])) triangle(roads.part('pitch'), [ring[a][0], 0.005, ring[a][1]], [ring[b][0], 0.005, ring[b][1]], [ring[c][0], 0.005, ring[c][1]], 0.15, [1, 1, 1]); }
+    for (const [k, list] of here.rails) {
+      const line = pairs(map.rails[k]); ribbon(roads, 'ballast', line, 1.7, 0.006, 0.3, list);
+      for (const side of [-0.55, 0.55]) ribbon(mesh, 'steel', line.map((p, n, all) => { const a = all[Math.max(0, n - 1)], c = all[Math.min(all.length - 1, n + 1)], l = Math.hypot(c[0] - a[0], c[1] - a[1]) || 1; return [p[0] + (c[1] - a[1]) / l * side, p[1] - (c[0] - a[0]) / l * side]; }), 0.05, 0.14, 1, list);
+    }
+    roads.build(roadMats, g, { shadow: false, order });
+    for (const b of contents(i, j).buildings) building(mesh, b, rnd);
+    mesh.build(mats, g); group.add(g); return { g, mask, sheet, i, j };
+  };
+  const clear = (t) => { group.remove(t.g); t.mask.dispose(); t.sheet.material.dispose(); for (const m of t.g.children) if (m.geometry !== square) m.geometry.dispose(); };
+
+  const standing = new Map(); let wait = [], from = '', spread = 0;
+  /** Builds what is missing near (x, z), nearest first: all that the player stands among, and then one square a frame. */
+  const stream = (x, z, range, all) => {
+    const ci = Math.floor(x / S), cj = Math.floor(z / S), at = `${ci},${cj}`;
+    const gap = (i, j) => Math.hypot(Math.max(0, i * S - x, x - i * S - S), Math.max(0, j * S - z, z - j * S - S));
+    if (at !== from || range !== spread) {
+      from = at; spread = range; wait = []; const n = Math.ceil(range / S) + 1;
+      for (let i = ci - n; i <= ci + n; i++) for (let j = cj - n; j <= cj + n; j++) if (gap(i, j) < range && !standing.has(key(i, j))) wait.push([gap(i, j), i, j]);
+      wait.sort((a, b) => a[0] - b[0]);
+      for (const [k, t] of standing) if (gap(t.i, t.j) > range + S) { clear(t); standing.delete(k); }
+      for (const k of lists.keys()) { const [i, j] = k.split(',').map(Number); if (gap(i, j) > range + S * 3) lists.delete(k); }
+      plane.position.x = Math.round(x / 102.4) * 102.4; plane.position.z = Math.round(z / 102.4) * 102.4;
+    }
+    let built = 0; while (wait.length && (all || !built || wait[0][0] < 90)) { const [, i, j] = wait.shift(); standing.set(key(i, j), raise(i, j)); built++; }
+    return wait.length;
+  };
+
   shelters(placeStops(map), group, night);
-
-  const furniture = new Furniture(plan, group);
-
-  const trees = new Trees(map, group, plan), lamps = new Lamps(map, group, glow);
+  const furniture = new Furniture(plan, group), trees = new Trees(map, group, plan, contents), lamps = new Lamps(map, group, glow);
   return {
-    update(x, z, dark, time, reach, light) { furniture.update(light); trees.update(x, z, time, reach); lamps.update(x, z, dark, reach); for (const [m, k] of night) m.emissiveIntensity = dark * k; },
-    glow,
+    stream, glow, standing,
+    update(x, z, dark, time, reach, range, light) { stream(x, z, range); furniture.update(x, z, light); trees.update(x, z, time, reach); lamps.update(x, z, dark, reach); for (const [m, k] of night) m.emissiveIntensity = dark * k; },
   };
 }
 
@@ -269,21 +286,11 @@ function shelters(stops, group, night) {
 
 /** Trees near the player, as instances of three models. */
 class Trees {
-  constructor(map, group, plan) {
-    this.time = { value: 0 }; this.at = [1e9, 1e9]; this.all = [[], [], []]; this.kinds = [];
-    const rnd = T.random(808), N = 1500;
-    const stops = placeStops(map);
-    for (let i = 0; i < map.trees.length; i += 2) {
-      if (stops.some((s) => Math.hypot(map.trees[i] * M - s.x, map.trees[i + 1] * M - s.z) < 5.5) || plan.lights.some((s) => Math.hypot(map.trees[i] * M - s.x, map.trees[i + 1] * M - s.z) < 9) || plan.rings.some((r) => Math.hypot(map.trees[i] * M - r.x, map.trees[i + 1] * M - r.z) < r.r + 1)) { rnd(); rnd(); rnd(); continue; }
-      const k = rnd(), kind = k < 0.62 ? 0 : k < 0.88 ? 1 : 2;
-      this.all[kind].push([map.trees[i] * M, map.trees[i + 1] * M, 0.75 + rnd() * 0.65, rnd() * 6.28]);
-    }
-    // Bush beyond the edge of the map.
-    const [hw, hh] = map.size.map((v) => v * M);
-    for (let i = 0; i < 2600; i++) {
-      const side = i % 4, d = 18 + rnd() * rnd() * 260, along = rnd() * 2 - 1, x = side < 2 ? along * (hw + 200) : (side === 2 ? -1 : 1) * (hw + d), z = side < 2 ? (side ? -1 : 1) * (hh + d) : along * (hh + 200);
-      this.all[i % 9 ? 0 : 2].push([x, z, 0.8 + rnd() * 0.8, rnd() * 6.28]);
-    }
+  constructor(map, group, plan, contents) {
+    this.time = { value: 0 }; this.at = [1e9, 1e9]; this.kinds = []; this.contents = contents; this.side = map.side; this.sorted = new WeakMap();
+    const rnd = T.random(808), N = 1500, stops = placeStops(map);
+    // Places that must stay clear: stops, robots and roundabouts.
+    this.clear = new Squares(50); for (const [list, r] of [[stops, 5.5], [plan.lights, 9], [plan.rings, 1]]) for (const s of list) { const size = r + (s.r ?? 0); this.clear.cover(s.x - size, s.z - size, s.x + size, s.z + size, [s.x, s.z, size]); }
     const bark = new THREE.MeshStandardMaterial({ color: 0x6b5442, roughness: 1 });
     ['mango', 'jacaranda', 'flame'].forEach((name, k) => {
       const [crown, trunk] = treeModel(k, rnd);
@@ -314,10 +321,17 @@ class Trees {
     this.time.value = time;
     if (Math.hypot(x - this.at[0], z - this.at[1]) < 25 && reach === this.reach) return;
     this.at = [x, z]; this.reach = reach;
-    const o = new THREE.Object3D();
+    const o = new THREE.Object3D(), all = [[], [], []], S = this.side;
+    for (let i = Math.floor((x - reach) / S); i <= Math.floor((x + reach) / S); i++) for (let j = Math.floor((z - reach) / S); j <= Math.floor((z + reach) / S); j++) {
+      const t = this.contents(i, j); let kinds = this.sorted.get(t);
+      if (!kinds) {
+        this.sorted.set(t, kinds = [[], [], []]); const rnd = T.random((i + 500) * 733 + j * 7);
+        for (let k = 0; k < t.trees.length; k += 2) { const a = t.trees[k] * M, b = t.trees[k + 1] * M, r = rnd(), tree = [a, b, 0.75 + rnd() * 0.65, rnd() * 6.28]; if (![...this.clear.near(a, b, 0)].some((c) => Math.hypot(a - c[0], b - c[1]) < c[2])) kinds[r < 0.62 ? 0 : r < 0.88 ? 1 : 2].push(tree); }
+      }
+      kinds.forEach((l, k) => { for (const t of l) { const d = Math.hypot(t[0] - x, t[1] - z); if (d < reach) all[k].push([d, t]); } });
+    }
     this.kinds.forEach(([crown, trunk, max], k) => {
-      let n = 0;
-      const near = this.all[k].map((t) => [Math.hypot(t[0] - x, t[1] - z), t]).filter((t) => t[0] < reach).sort((a, b) => a[0] - b[0]);
+      let n = 0; const near = all[k].sort((a, b) => a[0] - b[0]);
       for (const [, t] of near) {
         if (n >= max) break;
         o.position.set(t[0], 0, t[1]); o.rotation.y = t[3]; o.scale.setScalar(t[2]); o.updateMatrix();

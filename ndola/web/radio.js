@@ -12,6 +12,9 @@ export class Radio {
 
   name() { return this.station === this.OFF ? 'Radio off' : this.channels[this.station].name; }
 
+  /** The station of that name, as a number: the first when there is none. */
+  find(name) { return name === 'Radio off' ? this.OFF : Math.max(0, this.channels.findIndex((c) => c.name === name)); }
+
   /** The song that is on: { title, by }. */
   now() { const c = this.channels[this.station]; return c?.queue?.length ? c.queue[0] : null; }
 

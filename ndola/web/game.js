@@ -79,8 +79,8 @@ async function boot() {
   const keep = (files) => shelf.set(files).catch(() => {}); // without storage they last until the game closes
   $('songs').onclick = () => $('songfile').click(); $('songfile').onchange = (e) => { const files = [...e.target.files].filter((f) => f.type.startsWith('audio/') || /\.(mp3|m4a|aac|ogg|opus|wav|flac)$/i.test(f.name)); e.target.value = ''; if (files.length) { myMusic(files); keep(files); save(); } else $('songcount').textContent = 'Those files are not songs.'; };
   $('songclear').onclick = () => { myMusic([]); keep([]); save(); }; credits($('songlist'));
-  const save = () => { const s = { money: g.money, jobs: g.jobs_done, role: g.role, volume: sound.volume, music: sound.music, channel: radio.station }; if (!auto) s.quality = level; store.set(s); };
-  sound.volume = saved.volume ?? 0.8; sound.music = saved.music ?? 0.6; radio.tune(saved.channel ?? 0); shelf.get().then((files) => { if (files.length && !radio.channels[radio.MINE].songs.length) { const k = radio.station; myMusic(files); radio.tune(saved.channel === radio.MINE ? radio.MINE : k); } }, () => {});
+  const save = () => { const s = { money: g.money, jobs: g.jobs_done, role: g.role, volume: sound.volume, music: sound.music, channel: radio.name() }; if (!auto) s.quality = level; store.set(s); };
+  sound.volume = saved.volume ?? 0.8; sound.music = saved.music ?? 0.6; radio.tune(radio.find(saved.channel)); shelf.get().then((files) => { if (files.length && !radio.channels[radio.MINE].songs.length) { const k = radio.station; myMusic(files); radio.tune(saved.channel === radio.channels[radio.MINE].name ? radio.MINE : k); } }, () => {});
   $('volume').value = sound.volume; $('music').value = sound.music; $('volume').oninput = (e) => { sound.setVolume(Number(e.target.value)); save(); }; $('music').oninput = (e) => { sound.music = Number(e.target.value); save(); };
 
   // A new game starts outside the Civic Centre, in the vehicle that goes with the job.

@@ -50,3 +50,12 @@ test('the player’s own songs are a station of their own, which is left out whe
   r.mine([]); assert.equal(r.station, 0);
   r.tune(r.OFF); r.update(true); assert.equal(playing().length, 0); assert.equal(r.now(), null);
 });
+
+test('the first station plays African music, with singing in it', () => {
+  assert.equal(CHANNELS[0].name, 'Masala Beats'); assert.ok(CHANNELS[0].songs.length >= 8); assert.ok(CHANNELS[0].songs.some((s) => s.title === 'Tafi Maradi'));
+});
+
+test('a saved station is found again by its name, and an unknown one is the first', () => {
+  const r = radio(); for (const k of [1, r.MINE, r.OFF]) { r.station = k; assert.equal(r.find(r.name()), k); }
+  for (const old of [undefined, 2, 'Gone FM']) assert.equal(r.find(old), 0);
+});

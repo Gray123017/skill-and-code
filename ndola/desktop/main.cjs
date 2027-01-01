@@ -42,8 +42,10 @@ async function smokeTest(win) {
   try {
     while (!(await run('!!globalThis.ndola').catch(() => false))) { if (Date.now() > end) throw new Error(await run('document.getElementById("loading")?.textContent')); await new Promise((r) => setTimeout(r, 500)); }
     await run('document.getElementById("play").click(); document.querySelector("#rolelist button").click()'); await new Promise((r) => setTimeout(r, 4000));
-    const state = await run('({ playing: ndola.playing, time: ndola.sim.game.time, sound: ndola.sound.ready })');
-    console.log('smoke test', JSON.stringify(state)); if (!(state.playing && state.time > 1 && state.sound)) return app.exit(1);
+    // The first song may start a little later than the game on a slow machine.
+    const look = () => run('({ playing: ndola.playing, time: ndola.sim.game.time, sound: ndola.sound.ready, song: ndola.sound.radio.channels.some((c) => c.player?.currentTime > 0) })');
+    let state = await look(); while (!state.song && Date.now() < end) { await new Promise((r) => setTimeout(r, 1000)); state = await look(); }
+    console.log('smoke test', JSON.stringify(state)); if (!(state.playing && state.time > 1 && state.sound && state.song)) return app.exit(1);
     // The game's own exit button has to close the window, which ends the app. Test machines without a
     // graphics card need seconds for one picture, and the window waits for the one being drawn.
     const closed = new Promise((done) => win.once('closed', () => done(true)));

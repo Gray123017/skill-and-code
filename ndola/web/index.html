@@ -32,7 +32,7 @@
   <div id="task"><b id="job"></b><span id="jobinfo"></span></div>
   <div id="purse"><div id="money">K0</div><div id="stars" aria-label="Wanted level"></div></div>
   <div id="corner"><canvas id="mini" aria-label="Map around you"></canvas><div class="gauge" title="Health"><div id="health"></div></div><div class="gauge car" id="carbar" title="Car" hidden><div id="carhp"></div></div></div>
-  <div id="place"><span id="radio"></span><b id="street">Ndola</b></div>
+  <div id="place"><span id="radio"></span><span id="song"></span><b id="street">Ndola</b></div>
   <div id="speedo" hidden><b id="speed">0</b> km/h</div>
   <div id="nav" hidden><canvas id="turn" width="112" height="112" aria-hidden="true"></canvas><div><b id="way"></b><span id="far"></span></div></div>
   <div id="talk" hidden><b id="who"></b><span id="words"></span><div id="answers"></div></div>
@@ -56,10 +56,12 @@
   <button id="resume">Resume</button>
   <label>Sound <input id="volume" type="range" min="0" max="1" step="0.05"></label>
   <label>Radio <input id="music" type="range" min="0" max="1" step="0.05"></label>
+  <div id="mymusic"><button id="songs" class="quiet">Add my own music</button><button id="songclear" class="quiet" hidden>Remove</button><input id="songfile" type="file" accept="audio/*,.mp3,.m4a,.ogg,.flac,.wav" multiple hidden><span id="songcount" role="status"></span></div>
   <label>Picture <select id="quality"><option value="auto">Automatic</option><option value="3">Ultra</option><option value="2">High</option><option value="1">Medium</option><option value="0">Low</option></select></label>
   <div><button id="keys" class="quiet">All keys</button><button id="full" class="quiet">Full screen</button><button id="reset" class="quiet">Reset money</button></div>
   <div><button id="newjob" class="quiet">Change job</button><button id="fetch" class="quiet">Bring my vehicle</button></div>
   <div id="leave"><button id="tomenu" class="quiet">Main menu</button><button id="exit" class="quiet">Exit game</button></div>
+  <details><summary>Songs and map: who made them</summary><ul id="songlist"></ul><p>Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>, <a href="https://overturemaps.org" target="_blank" rel="noopener">Overture Maps Foundation</a>, Google Open Buildings and Microsoft, ODbL.</p></details>
 </section>
 
 <section id="guide" role="dialog" aria-label="All keys" hidden>
@@ -67,7 +69,7 @@
   <div id="guidelist"></div>
 </section>
 
-<a id="credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">Map © OpenStreetMap contributors, Overture, Google Open Buildings, Microsoft</a>
+<a id="credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">Map © OpenStreetMap contributors, Overture</a>
 <script type="module" src="game.js"></script>
 </body>
 </html>

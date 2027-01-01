@@ -10,7 +10,9 @@ import { ROLES } from './roles.js';
 import { buildCity } from './city.js';
 import { Cars, People } from './actors.js';
 import { Heaven } from './sky.js';
-import { Sound, STATIONS } from './sound.js';
+import { Sound } from './sound.js';
+import { credits, shelf } from './radio.js';
+import { CHANNELS } from './songs.js';
 import { Hud } from './hud.js';
 import { Passenger } from './passenger.js';
 import { drawGuide } from './guide.js';
@@ -47,7 +49,7 @@ async function boot() {
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(62, 1, 0.25, 7000), heaven = new Heaven(scene, renderer), city = buildCity(map, scene, sim.plan);
   await progress(0.7, 'Filling the streets');
   lap('city');
-  const cars = new Cars(scene, city.glow), people = new People(scene), sound = new Sound(), hud = new Hud(map, sim), rider = new Passenger(STATIONS.slice(0, 3));
+  const cars = new Cars(scene, city.glow), people = new People(scene), sound = new Sound(), hud = new Hud(map, sim), rider = new Passenger(CHANNELS.map((c) => c.name)), radio = sound.radio;
   lap('actors');
   const lamp = new THREE.SpotLight(0xfff0d2, 0, 75, 0.52, 0.8, 0.8); scene.add(lamp, lamp.target);
   const beacon = new THREE.Mesh(new THREE.CylinderGeometry(4.5, 4.5, 16, 40, 1, true).translate(0, 8, 0), new THREE.ShaderMaterial({ transparent: true, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { t: { value: 0 }, c: { value: new THREE.Color(1, 0.52, 0.12) } }, vertexShader: 'varying float y; void main(){ y = position.y / 16.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }', fragmentShader: 'uniform float t; uniform vec3 c; varying float y; void main(){ float a = pow(1.0 - y, 2.2) * (0.55 + 0.25 * sin(y * 26.0 - t * 4.0)); gl_FragColor = vec4(c * a, a); }' })); beacon.renderOrder = 5; scene.add(beacon);
@@ -72,8 +74,13 @@ async function boot() {
   addEventListener('resize', resize);
   const setQuality = (l, isAuto) => { level = clamp(l, 0, 3); auto = isAuto; resize(); };
   $('quality').onchange = (e) => { const v = e.target.value; v === 'auto' ? setQuality(2, true) : setQuality(Number(v), false); save(); };
-  const save = () => { const s = { money: g.money, jobs: g.jobs_done, role: g.role, volume: sound.volume, music: sound.music, station: sound.station }; if (!auto) s.quality = level; store.set(s); };
-  sound.volume = saved.volume ?? 0.8; sound.music = saved.music ?? 0.6; sound.station = saved.station ?? 0;
+  let urls = []; // the player's own songs, as addresses that an audio player can open
+  const myMusic = (files) => { urls.forEach((u) => URL.revokeObjectURL(u)); urls = files.map((f) => URL.createObjectURL(f)); radio.mine(files.map((f, i) => ({ name: f.name, url: urls[i] }))); $('songcount').textContent = files.length ? `${files.length} of your songs on the station “My music”` : ''; $('songclear').hidden = !files.length; };
+  const keep = (files) => shelf.set(files).catch(() => {}); // without storage they last until the game closes
+  $('songs').onclick = () => $('songfile').click(); $('songfile').onchange = (e) => { const files = [...e.target.files].filter((f) => f.type.startsWith('audio/') || /\.(mp3|m4a|aac|ogg|opus|wav|flac)$/i.test(f.name)); e.target.value = ''; if (files.length) { myMusic(files); keep(files); save(); } else $('songcount').textContent = 'Those files are not songs.'; };
+  $('songclear').onclick = () => { myMusic([]); keep([]); save(); }; credits($('songlist'));
+  const save = () => { const s = { money: g.money, jobs: g.jobs_done, role: g.role, volume: sound.volume, music: sound.music, channel: radio.station }; if (!auto) s.quality = level; store.set(s); };
+  sound.volume = saved.volume ?? 0.8; sound.music = saved.music ?? 0.6; radio.tune(saved.channel ?? 0); shelf.get().then((files) => { if (files.length && !radio.channels[radio.MINE].songs.length) { const k = radio.station; myMusic(files); radio.tune(saved.channel === radio.MINE ? radio.MINE : k); } }, () => {});
   $('volume').value = sound.volume; $('music').value = sound.music; $('volume').oninput = (e) => { sound.setVolume(Number(e.target.value)); save(); }; $('music').oninput = (e) => { sound.music = Number(e.target.value); save(); };
 
   // A new game starts outside the Civic Centre, in the vehicle that goes with the job.
@@ -95,7 +102,8 @@ async function boot() {
   // Controls: keyboard, mouse, touch and gamepad.
   const keys = new Set(), touch = { x: 0, y: 0, gas: 0, brake: 0, hand: 0, run: 0 }; let enter = false, playing = false, started = false, paused = false, guiding = false, crash = 0, yaw = near.h, pitch = 0.2, looked = 0, horn = false, hour = 16.4, throttle = 0;
   const pad = { x: 0, y: 0, gas: 0, brake: 0, hand: 0, run: 0, last: [] };
-  const radio = () => { sound.station = (sound.station + 1) % 4; if (g.in_car) hud.say(STATIONS[sound.station], '', 2); save(); };
+  const station = () => { radio.tune(); if (g.in_car) hud.say(radio.name(), '', 2); save(); }, song = () => { if (g.in_car) radio.skip(); };
+  const songLine = () => { const s = radio.now(); return s ? `${s.title}${s.by ? ` · ${s.by}` : ''}` : ''; };
   const free = () => { keys.clear(); horn = false; document.exitPointerLock?.(); };
   let choosing = false; const view0 = () => (playing ? $('resume') : $('play'));
   const choose = (on) => { choosing = on; $('roles').hidden = !on; free(); if (on) $('rolelist').children[g.role].focus(); else view0().focus(); };
@@ -109,7 +117,7 @@ async function boot() {
   let leaving = false; // the window closes after the last picture, so no more are drawn
   const exit = () => { save(); if (location.protocol === 'ndola:') { leaving = true; sound.ctx?.suspend?.(); window.close(); } else mainMenu('Your money is saved. You can close this tab now.'); if (parent !== self) parent.postMessage('ndola-drive:exit', '*'); }; // a site that holds the game closes it
   const reply = (i) => { if (rider.aboard && g.in_car) rider.answer(i); };
-  const action = { KeyF: () => { enter = true; }, Enter: () => { enter = true; }, KeyR: radio, KeyY: bigmap, KeyN: () => { hour = (hour + 2) % 24; }, KeyT: () => pause(!paused), Escape: () => (hud.big ? bigmap() : pause(!paused)), KeyP: () => pause(!paused), KeyK: () => guide(true), Digit1: () => reply(0), Digit2: () => reply(1) };
+  const action = { KeyF: () => { enter = true; }, Enter: () => { enter = true; }, KeyR: station, KeyB: song, KeyY: bigmap, KeyN: () => { hour = (hour + 2) % 24; }, KeyT: () => pause(!paused), Escape: () => (hud.big ? bigmap() : pause(!paused)), KeyP: () => pause(!paused), KeyK: () => guide(true), Digit1: () => reply(0), Digit2: () => reply(1) };
   const MENU_KEYS = ['Escape', 'KeyP', 'KeyT', 'KeyK'];
   addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.altKey || e.metaKey) return;
@@ -129,7 +137,7 @@ async function boot() {
   const moveStick = (e) => { const r = stick.getBoundingClientRect(), x = (e.clientX - r.left - r.width / 2) / (r.width / 2), y = (e.clientY - r.top - r.height / 2) / (r.height / 2), l = Math.max(1, Math.hypot(x, y)); touch.x = x / l; touch.y = -y / l; knob.style.transform = `translate(${touch.x * 42}px, ${-touch.y * 42}px)`; };
   stick.addEventListener('pointerdown', (e) => { held = e.pointerId; stick.setPointerCapture(held); moveStick(e); }); stick.addEventListener('pointermove', (e) => { if (e.pointerId === held) moveStick(e); }); for (const n of ['pointerup', 'pointercancel']) stick.addEventListener(n, () => { held = null; touch.x = touch.y = 0; knob.style.transform = ''; });
   const hold = (id, on, off = () => {}) => { const b = $(id); b.addEventListener('pointerdown', (e) => { e.preventDefault(); b.setPointerCapture(e.pointerId); on(); }); for (const n of ['pointerup', 'pointercancel']) b.addEventListener(n, off); };
-  hold('tgas', () => { touch.gas = touch.run = 1; }, () => { touch.gas = touch.run = 0; }); hold('tbrake', () => { touch.brake = 1; }, () => { touch.brake = 0; }); hold('thand', () => { touch.hand = 1; }, () => { touch.hand = 0; }); hold('tdoor', () => { enter = true; }); hold('thorn', () => { horn = true; }, () => { horn = false; }); hold('tradio', radio); hold('tmap', bigmap); hold('tpause', () => pause(true));
+  hold('tgas', () => { touch.gas = touch.run = 1; }, () => { touch.gas = touch.run = 0; }); hold('tbrake', () => { touch.brake = 1; }, () => { touch.brake = 0; }); hold('thand', () => { touch.hand = 1; }, () => { touch.hand = 0; }); hold('tdoor', () => { enter = true; }); hold('thorn', () => { horn = true; }, () => { horn = false; }); hold('tradio', station); hold('tmap', bigmap); hold('tpause', () => pause(true));
   if (matchMedia('(pointer: coarse)').matches) document.body.classList.add('touch');
   $('mapclose').onclick = bigmap; $('mapclear').onclick = () => { hud.picked = null; showMap(); }; 
   // The big map: the wheel or two fingers zoom, dragging moves it, and a click without a drag picks a place.
@@ -155,7 +163,7 @@ async function boot() {
     const p = navigator.getGamepads?.().find((q) => q?.connected); if (!p) { Object.assign(pad, { x: 0, y: 0, gas: 0, brake: 0, hand: 0, run: 0 }); return; }
     const dead = (v) => (Math.abs(v) < 0.14 ? 0 : v), b = (i) => p.buttons[i]?.value ?? 0, hit = (i) => b(i) > 0.5 && !pad.last[i];
     Object.assign(pad, { x: dead(p.axes[0] ?? 0), y: -dead(p.axes[1] ?? 0), gas: b(7), brake: b(6), hand: b(0), run: b(0) }); const rx = dead(p.axes[2] ?? 0), ry = dead(p.axes[3] ?? 0); if (rx || ry) look(rx * dt * 900, ry * dt * 700);
-    if (hit(3)) enter = true; if (hit(12)) reply(0); if (hit(13)) reply(1); if (hit(9)) guiding ? guide(false) : pause(!paused); if (hit(8)) bigmap(); if (hit(15)) radio(); pad.last = p.buttons.map((q) => q.value > 0.5);
+    if (hit(3)) enter = true; if (hit(12)) reply(0); if (hit(13)) reply(1); if (hit(9)) guiding ? guide(false) : pause(!paused); if (hit(8)) bigmap(); if (hit(15)) station(); if (hit(14)) song(); pad.last = p.buttons.map((q) => q.value > 0.5);
   }
 
   // The player's indicators come on by themselves: for the next turn on the route, or when the wheel is over.
@@ -176,8 +184,8 @@ async function boot() {
   function onEvents(e) {
     sound.events(e, g);
     if (e & EV.CRASH) crash = Math.max(crash, g.hit); if (e & EV.CRASH) shake = Math.min(1, shake + g.hit * 0.03);
-    if (e & EV.ENTER) hud.say(STATIONS[sound.station], 'R changes the station', 3);
-    if (e & EV.PICKUP) { const bike = g.role === ROLE.BIKE; hud.say(bike ? 'Parcel on board' : 'Passenger on board', `Get to ${map.marks[g.job_to].n} before the time runs out`); if (!bike) rider.board(map.marks[g.job_to].n, sound.station); }
+    if (e & EV.ENTER) hud.say(radio.name(), 'R changes the station, B the song', 3);
+    if (e & EV.PICKUP) { const bike = g.role === ROLE.BIKE; hud.say(bike ? 'Parcel on board' : 'Passenger on board', `Get to ${map.marks[g.job_to].n} before the time runs out`); if (!bike) rider.board(map.marks[g.job_to].n, radio.station); }
     if (e & EV.STOP) { const off = g.got_off, on = g.got_on; hud.say(off ? `+K${Math.round(g.paid)}` : 'All aboard', `${off ? `${off} got off, ` : ''}${on} got on. Next stop: ${map.marks[g.job_to].n}`); save(); }
     if (e & EV.HUMP) { shake = Math.min(1, shake + 0.25); }
     if (e & EV.PAID) { const extra = rider.aboard ? rider.arrive(g.paid) : 0; g.money += extra; hud.say(`+K${Math.round(g.paid) + extra}`, extra ? `${rider.name} enjoyed the ride and added K${extra}` : g.role === ROLE.BIKE ? 'Parcel delivered' : 'Fare and tip paid'); save(); }
@@ -213,7 +221,7 @@ async function boot() {
       beacon.visible = !!goal && Math.hypot(goal.rx / 10 - pose.x, goal.rz / 10 - pose.z) > 22; if (goal) { beacon.position.set(goal.rx / 10, 0, goal.rz / 10); beacon.material.uniforms.t.value = clock; }
       lamp.intensity = g.in_car ? dark * 48 : 0; lamp.position.set(pose.x + Math.sin(pose.h) * 2.1, 0.95, pose.z + Math.cos(pose.h) * 2.1); lamp.target.position.set(pose.x + Math.sin(pose.h) * 22, 0.1, pose.z + Math.cos(pose.h) * 22);
       beacon2.visible = playing && !!hud.picked; if (beacon2.visible) { beacon2.position.set(hud.picked.x, 0, hud.picked.z); beacon2.material.uniforms.t.value = clock; }
-      if (pipe.bloom) pipe.bloom.strength = 0.12 + dark * 0.42; if (playing) { hud.update(dt, yaw, STATIONS[sound.station]); rider.update(dt, { kmh: Math.abs(g.speed) * 3.6, crash, station: sound.station, left: g.job === 2 ? g.job_t : 1e9 }); crash = 0; const words = hud.talk(rider, reply); if (words) sound.talk(words, rider.name); } showWay();
+      if (pipe.bloom) pipe.bloom.strength = 0.12 + dark * 0.42; if (playing) { hud.update(dt, yaw, radio.name(), songLine()); rider.update(dt, { kmh: Math.abs(g.speed) * 3.6, crash, station: radio.station, left: g.job === 2 ? g.job_t : 1e9 }); crash = 0; const words = hud.talk(rider, reply); if (words) sound.talk(words, rider.name); } showWay();
       renderer.info.reset(); pipe.composer.render(dt);
     }
     sound.update(sim, dt, { dark, throttle, horn: horn || key('KeyH'), paused: still || !playing, camera: { rx: -Math.cos(yaw), rz: Math.sin(yaw) } });

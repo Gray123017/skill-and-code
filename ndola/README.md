@@ -28,7 +28,7 @@ On Linux, start it from the menu or with `ndola-drive`. It runs offline.
 | F or Enter | Get in the nearest car | Get out |
 | Shift | Run | |
 | Space | | Handbrake |
-| H, R | | Horn, radio station |
+| H, R, B | | Horn, radio station, next song |
 | 1, 2 | | Answer your passenger |
 | 1, 2, 3 | Choose a job on the start screen | same, from the menu |
 | Y | City map: click a place for directions; mouse wheel or + and − to zoom, drag to move | same |
@@ -55,7 +55,7 @@ Touch screens and gamepads work too.
 ## How it is made
 
 - `*.blood`: the simulation (car handling, traffic, people, police, jobs), in Blood, compiled to a WebAssembly module with no imports. `main_tests.blood` holds its tests.
-- `web/`: picture (Three.js), sound and controls. All surfaces, sounds and music are generated in code.
+- `web/`: picture (Three.js), sound and controls. All surfaces and sounds are generated in code; the radio plays recorded songs (`web/songs.js`).
 - `web/map.json` and `web/city.json`: roads, railway, 45 stops and the real outlines of 153,000 buildings, made by `tools/build_map.py` from the December 2026 release of [Overture Maps](https://overturemaps.org). `web/map.js` opens them, and `web/city.js` builds the city in squares around the player. The data has almost no building heights and seldom says which streets are gravel, so heights, colours, shop names, trees and the surface of most small streets are estimates.
 - `desktop/`: the Electron window and installers.
 
@@ -82,6 +82,10 @@ GitHub Actions does all of this on each push, then installs and plays the packag
 and Kali. A tag named `ndola-v*` publishes a release.
 
 ## Credits
+
+The songs on the radio are by [Kevin MacLeod](https://incompetech.com), licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) and re-encoded as MP3. `web/songs.js` lists them, and the game
+shows each title and maker while it plays. Songs that you add yourself stay on your computer.
 
 Map data © OpenStreetMap contributors, Overture Maps Foundation, [ODbL](https://www.openstreetmap.org/copyright).
 Building outlines also from Google [Open Buildings](https://sites.research.google/gr/open-buildings/) and Microsoft ML Buildings.

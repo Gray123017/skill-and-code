@@ -112,7 +112,7 @@ export class Hud {
   }
 
   hint(dt) {
-    const car = this.sim.game.in_car; if (this.hinted !== car) { this.hinted = car; this.hintLeft = 20; this.$('hint').innerHTML = (car ? [['F', 'Get out'], ['Space', 'Handbrake'], ['R', 'Radio'], ['Y', 'Map'], ['T', 'Menu'], ['K', 'All keys']] : [['F', 'Get in a car'], ['Shift', 'Run'], ['Y', 'Map'], ['T', 'Menu'], ['K', 'All keys']]).map(([k, t]) => `<span><b>${k}</b> ${t}</span>`).join(''); }
+    const car = this.sim.game.in_car; if (this.hinted !== car) { this.hinted = car; this.hintLeft = 20; this.$('hint').innerHTML = (car ? [['F', 'Get out'], ['Space', 'Handbrake'], ['R', 'Radio'], ['B', 'Next song'], ['Y', 'Map'], ['T', 'Menu'], ['K', 'All keys']] : [['F', 'Get in a car'], ['Shift', 'Run'], ['Y', 'Map'], ['T', 'Menu'], ['K', 'All keys']]).map(([k, t]) => `<span><b>${k}</b> ${t}</span>`).join(''); }
     this.hintLeft -= dt; this.$('hint').classList.toggle('off', this.hintLeft <= 0);
   }
 
@@ -125,12 +125,12 @@ export class Hud {
 
   text(id, value) { const e = this.$(id); if (e.textContent !== value) e.textContent = value; }
 
-  update(dt, yaw, station) {
+  update(dt, yaw, station, song) {
     const g = this.sim.game, goal = this.target();
     if (this.said > 0 && (this.said -= dt) <= 0) this.$('toast').classList.remove('on');
     this.text('money', `K${Math.round(g.money).toLocaleString('en')}`); this.$('health').style.width = `${g.hp}%`;
     const car = g.in_car ? this.sim.car(g.car, 6) : 0; this.$('carbar').hidden = !g.in_car; this.$('carhp').style.width = `${car}%`;
-    this.$('speedo').hidden = !g.in_car; this.text('speed', String(Math.round(Math.abs(g.speed) * 3.6))); this.text('radio', g.in_car ? station : '');
+    this.$('speedo').hidden = !g.in_car; this.text('speed', String(Math.round(Math.abs(g.speed) * 3.6))); this.text('radio', g.in_car ? station : ''); this.text('song', g.in_car ? song : '');
     this.text('street', this.street(g.x, g.z) || 'Ndola'); const stars = Math.floor(g.wanted); if (this.stars !== stars) { this.stars = stars; [...this.$('stars').children].forEach((s, i) => s.classList.toggle('on', i < stars)); }
     this.$('stars').classList.toggle('fade', stars > 0 && g.unseen > 1.5);
     const role = ROLES[g.role];

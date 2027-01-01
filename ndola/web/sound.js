@@ -1,12 +1,11 @@
-// All sound is made in code: engine, tyres, crashes, sirens, birds, crickets and three radio
-// stations with original music.
+// Engine, tyres, crashes, sirens, birds and crickets are made in code. The radio plays songs: see radio.js.
 import { CAR, MODE, N_CARS, EV } from './sim.js';
+import { Radio } from './radio.js';
 
 const note = (n) => 440 * 2 ** ((n - 69) / 12);
-export const STATIONS = ['Copperbelt Guitar', 'Log Drum FM', 'Sunset Highlife', 'Radio off'];
 
 export class Sound {
-  constructor() { this.ready = false; this.volume = 0.8; this.music = 0.6; this.station = 0; }
+  constructor() { this.ready = false; this.volume = 0.8; this.music = 0.6; this.radio = new Radio(); }
 
   /** Browsers allow sound only after a click or key press, so this runs from one. */
   start() {
@@ -27,8 +26,8 @@ export class Sound {
     this.noise = c.createBuffer(1, c.sampleRate * 2, c.sampleRate); const nd = this.noise.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
     this.engine = this.makeEngine(); this.others = Array.from({ length: 4 }, () => this.makeEngine(true));
     this.tyre = this.hiss('bandpass', 1500, 3); this.tyre2 = this.hiss('bandpass', 2300, 9); this.wind = this.hiss('lowpass', 500, 0.5); this.city = this.hiss('lowpass', 220, 0.4); this.hornGain = this.makeHorn(); this.siren = this.makeSiren();
-    this.radio = c.createGain(); this.radio.gain.value = 0; this.radioTone = c.createBiquadFilter(); this.radioTone.type = 'lowpass'; this.radioTone.frequency.value = 9000; this.radio.connect(this.radioTone).connect(this.out);
-    this.beat = 0; this.next = c.currentTime + 0.1; this.bird = 0; this.ready = true;
+    this.speaker = c.createGain(); this.speaker.gain.value = 0; this.speaker.connect(this.out); this.radio.attach = (player) => c.createMediaElementSource(player).connect(this.speaker);
+    this.bird = 0; this.ready = true;
   }
 
   setVolume(v) { this.volume = v; if (this.ctx) this.out.gain.setTargetAtTime(v, this.ctx.currentTime, 0.05); }
@@ -88,7 +87,7 @@ export class Sound {
   update(sim, dt, { dark, throttle, horn, paused, camera }) {
     if (!this.ready) return;
     const c = this.ctx, t = c.currentTime, g = sim.game, set = (p, v, k = 0.06) => p.setTargetAtTime(v, t, k);
-    if (paused) { for (const e of [this.engine, ...this.others, this.siren, this.tyre, this.tyre2, this.wind, this.city]) set(e.g.gain, 0); set(this.hornGain.gain, 0); set(this.radio.gain, 0); this.next = t + 0.1; return; }
+    if (paused) { for (const e of [this.engine, ...this.others, this.siren, this.tyre, this.tyre2, this.wind, this.city]) set(e.g.gain, 0); set(this.hornGain.gain, 0); set(this.speaker.gain, 0); this.radio.update(false); return; }
     const pace = Math.abs(g.speed);
     // Five gears: the note climbs, then drops at each change.
     if (g.in_car) {
@@ -111,50 +110,10 @@ export class Sound {
       this.bird = 0.5 + Math.random() * 2.6;
       if (dark < 0.4) { const hz = 2300 + Math.random() * 2200, n = 2 + Math.floor(Math.random() * 4); for (let i = 0; i < n; i++) this.tone('sine', hz * (1 + Math.random() * 0.2), t + i * 0.13, 0.1, 0.018, this.fx, hz * (0.8 + Math.random() * 0.5)); } else for (let i = 0; i < 9; i++) this.tone('sine', 4300 + Math.random() * 60, t + i * 0.055, 0.035, 0.014);
     }
-    set(this.radio.gain, g.in_car && this.station < 3 ? this.music * 1.5 : 0, 0.25); this.play(t);
+    set(this.speaker.gain, this.music * 2.4, 0.25); this.radio.update(!!g.in_car && this.music > 0);
   }
 
   voice(e, hz, cut, vol, pan) { const t = this.ctx.currentTime; for (const [o, r] of e.osc) o.frequency.setTargetAtTime(hz * r, t, 0.04); e.tone.frequency.setTargetAtTime(cut, t, 0.05); e.g.gain.setTargetAtTime(vol, t, 0.05); e.pan.pan.setTargetAtTime(pan, t, 0.05); e.lump.frequency.setTargetAtTime(hz / 4, t, 0.05); }
 
   step(g, t) { this.stride = (this.stride ?? 0) + g.speed / 60; if (this.stride > (g.speed > 5 ? 1.5 : 0.95)) { this.stride = 0; this.burst('bandpass', 260 + Math.random() * 120, 1.2, t, 0.07, 0.24); this.burst('highpass', 3200, 0.7, t, 0.03, 0.035); } }
-
-  /** Queues the radio's next sixteenth notes a little ahead of time. */
-  play(now) {
-    if (this.next < now - 0.5) this.next = now + 0.05;
-    while (this.next < now + 0.35) { const bpm = [126, 112, 98][this.station] ?? 100; if (this.station < 3) [this.guitar, this.logdrum, this.highlife][this.station].call(this, this.beat, this.next); this.next += 60 / bpm / 4; this.beat++; }
-  }
-  kick(t, v = 0.8) { this.tone('sine', 130, t, 0.24, v, this.radio, 42); }
-  snare(t, v = 0.3) { this.burst('highpass', 1500, 0.6, t, 0.13, v, this.radio); this.tone('triangle', 190, t, 0.08, v, this.radio, 130); }
-  hat(t, v = 0.09, len = 0.035) { this.burst('highpass', 7500, 0.7, t, len, v, this.radio); }
-  pluck(n, t, v = 0.16, len = 0.32) {
-    // A plucked string: two bright waves behind a filter that closes quickly.
-    const c = this.ctx, f = c.createBiquadFilter(), g = c.createGain(); f.type = 'lowpass'; f.Q.value = 2; f.frequency.setValueAtTime(5200, t); f.frequency.exponentialRampToValueAtTime(700, t + len); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + 0.004); g.gain.exponentialRampToValueAtTime(0.0001, t + len); f.connect(g).connect(this.radio);
-    for (const [type, d] of [['sawtooth', 0], ['square', 5]]) { const o = c.createOscillator(); o.type = type; o.frequency.value = note(n); o.detune.value = d; o.connect(f); o.start(t); o.stop(t + len + 0.02); }
-  }
-  bass(n, t, len = 0.3, v = 0.42) { this.tone('triangle', note(n), t, len, v, this.radio); this.tone('sine', note(n - 12), t, len, v * 0.7, this.radio); }
-
-  /** Fast interlocking guitars over a rolling bass. */
-  guitar(b, t) {
-    const s = b % 16, bar = Math.floor(b / 16), root = [55, 60, 62, 55][bar % 4], chord = [0, 4, 7, 12], minor = root === 62 ? [0, 5, 9, 12] : chord;
-    if (s % 4 === 0) this.kick(t, 0.65); if (s === 4 || s === 12) this.snare(t, 0.2); this.hat(t, s % 2 ? 0.045 : 0.09);
-    const lead = [3, null, 2, 1, null, 2, 3, null, 2, null, 1, 2, null, 0, 1, 2][s]; if (lead !== null) this.pluck(root + 12 + minor[lead], t, 0.13, 0.24);
-    if ([2, 5, 8, 11, 14].includes(s)) this.pluck(root + 24 + minor[(s + bar) % 3], t, 0.08, 0.2);
-    if ([0, 3, 6, 8, 11, 14].includes(s)) this.bass(root - 12 + [0, 0, 7, 0, 4, 7][[0, 3, 6, 8, 11, 14].indexOf(s)], t, 0.2);
-    if (bar % 8 > 3 && [0, 2, 3, 6, 8, 10].includes(s)) this.pluck(root + 24 + [7, 9, 12, 9, 7, 4][[0, 2, 3, 6, 8, 10].indexOf(s)], t, 0.09, 0.3);
-  }
-  /** Deep sliding drums with wide chords. */
-  logdrum(b, t) {
-    const s = b % 16, bar = Math.floor(b / 16), root = [45, 41, 48, 43][bar % 4];
-    if (s % 4 === 0) this.kick(t, 0.55); this.burst('highpass', 8800, 0.6, t, 0.05, s % 4 === 2 ? 0.1 : 0.04, this.radio); if ([4, 12].includes(s)) this.burst('bandpass', 1900, 1, t, 0.09, 0.3, this.radio);
-    const hits = bar % 2 ? [3, 6, 7, 10, 13, 15] : [3, 6, 10, 11, 14], k = hits.indexOf(s); if (k >= 0) { const n = root - 5 + [0, 0, 7, 3, 0, 5][k]; this.tone('sine', note(n) * 1.5, t, 0.34, 0.75, this.radio, note(n)); this.tone('square', note(n), t, 0.06, 0.09, this.radio); }
-    if (s === 0 || s === 10) for (const n of [0, 3, 7, 10, 14]) this.tone('triangle', note(root + 12 + n + (root === 41 || root === 48 || root === 43 ? (n === 3 || n === 10 ? 1 : 0) : 0)), t, s ? 0.5 : 0.9, 0.05, this.radio);
-    if (bar % 4 > 1 && [0, 3, 6, 9, 12, 14].includes(s)) this.tone('sine', note(69 + [0, 3, 7, 5, 3, -2][[0, 3, 6, 9, 12, 14].indexOf(s)]), t, 0.35, 0.07, this.radio);
-  }
-  /** A slow evening song. */
-  highlife(b, t) {
-    const s = b % 16, bar = Math.floor(b / 16), root = [53, 58, 60, 53][bar % 4]; if (s === 0 || s === 7 || s === 8) this.kick(t, 0.5); if ([4, 12].includes(s)) this.snare(t, 0.13); if (s % 2 === 0) this.hat(t, 0.05, 0.05);
-    if ([0, 3, 6, 8, 10, 12, 14].includes(s)) this.pluck(root + 12 + [0, 7, 4, 12, 7, 4, 9][[0, 3, 6, 8, 10, 12, 14].indexOf(s)], t, 0.1, 0.5);
-    if (s === 0 || s === 8) this.bass(root - 12 + (s ? 7 : 0), t, 0.7, 0.34); if (s === 0) for (const n of [0, 4, 7]) this.tone('sine', note(root + 12 + n), t, 2.2, 0.045, this.radio);
-    if (bar % 4 !== 3 && [2, 5, 9, 11].includes(s)) this.tone('triangle', note(root + 24 + [4, 7, 9, 7][[2, 5, 9, 11].indexOf(s)]), t, 0.5, 0.06, this.radio);
-  }
 }

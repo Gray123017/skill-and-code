@@ -62,3 +62,6 @@ kbd { font: 700 15px/1 Archivo, sans-serif; min-width: 32px; padding: 8px 9px; t
 @media (prefers-reduced-motion: reduce) { #toast, #bar { transition: none; } #stars.fade i.on { animation: none; opacity: .5; } }
 /* A phone on its side: one row of links beside the buttons, smaller name, nothing cut off. */
 @media (max-height: 480px) { #title { padding: 14px 24px; justify-content: center; } #title h1 { font-size: 46px; } #title #maker { margin: 0 0 4px; font-size: 15px; } #title p { margin: 8px 0 12px; font-size: 16px; max-width: none; } #follow { margin-top: 6px; } }
+
+#song { font-size: 13px; opacity: .85; } #mymusic { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } #songcount { font-size: 14px; flex-basis: 100%; } #songcount:empty { display: none; }
+#pause details { font-size: 14px; } #pause summary { cursor: pointer; padding: 6px 0; } #songlist { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 4px; } #pause details a { color: inherit; }
